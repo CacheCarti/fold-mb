@@ -91,7 +91,7 @@ def run_all():
   else:
     try:
       t_gb_4 = mp_queue.get_nowait()
-      t_gb_4_str = f"{t_gb_4:.4f}\\,\\mathrm{{s}}"
+      t_gb_4_str = f"${t_gb_4:.4f}\\,\\mathrm{{s}}$"
     except queue_module.Empty:
       pass
 
@@ -111,8 +111,8 @@ def run_all():
   )
 
   print("=== LaTeX Table Rows for fold_mb_reduction.tex ===")
-  print(f"Off-shell $3$-mass sunset PFD & $3$ & ${t_fold_3:.4f}\\,\\mathrm{{s}}$ (Pass 1: ${p1_3:.4f}\\,\\mathrm{{s}}$) & ${t_gb_3:.4f}\\,\\mathrm{{s}}$ & Residual $= 0$ (${len(nbc_3)}$ $\\NBC$ terms) \\\\")
-  print(f"Massive $2$-loop planar box PFD & $4$ & ${t_fold_4:.4f}\\,\\mathrm{{s}}$ (Pass 1: ${p1_4:.4f}\\,\\mathrm{{s}}$) & {t_gb_4_str} & Residual $= 0$ (${len(nbc_4)}$ $\\NBC$ terms) \\\\")
+  print(f"Off-shell $3$-mass sunset PFD & $3$ & ${t_fold_3:.4f}\\,\\mathrm{{s}}$ (Pass 1: ${p1_3:.4f}\\,\\mathrm{{s}}$, Pass 2: ${p2_3:.4f}\\,\\mathrm{{s}}$) & ${t_gb_3:.4f}\\,\\mathrm{{s}}$ & Residual $= 0$ (${len(nbc_3)}$ $\\NBC$ terms) \\\\")
+  print(f"Massive $2$-loop planar box PFD & $4$ & ${t_fold_4:.4f}\\,\\mathrm{{s}}$ (Pass 1: ${p1_4:.4f}\\,\\mathrm{{s}}$, Pass 2: ${p2_4:.4f}\\,\\mathrm{{s}}$) & {t_gb_4_str} & Residual $= 0$ (${len(nbc_4)}$ $\\NBC$ terms) \\\\")
   print(f"$3$-mass sunset Laporta system & $2$ & ${t_laporta:.4f}\\,\\mathrm{{s}}$ ({n_eq} eqs / {n_unk} unks) & --- & Max rel. err $= {max_err:.1e}$ ($d=5/2$) \\\\")
   print(f"Triple-pinched $\\epsilon^{{-3}}$ Laurent & $2$ & ${t_eps:.4f}\\,\\mathrm{{s}}$ & --- & Exact $\\mathcal{{O}}(\\epsilon^{{-1}})$ match \\\\")
 
