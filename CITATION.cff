@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "fold-mb: Gröbner-Free Multi-Loop Mellin–Barnes Integral Reduction and Ghost-Regulated Epsilon Expansion"
+version: 0.1.0
+date-released: 2026-12-10
+license: MIT
+authors:
+  - family-names: Kumbham
+    given-names: Manish
+    email: mk9654@stern.nyu.edu

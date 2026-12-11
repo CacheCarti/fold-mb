@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fold-mb"
+version = "0.1.0"
+description = "Gröbner-free multi-loop Mellin-Barnes integral reduction and ghost-regulated epsilon expansion via Finite Orbit-Lattice Decomposition"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Manish Kumbham", email = "mk9654@stern.nyu.edu"}
+]
+dependencies = [
+    "sympy>=1.14",
+    "scipy>=1.10",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+fast = ["python-flint>=0.9"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["fold_mb*"]
