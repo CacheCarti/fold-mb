@@ -30,3 +30,16 @@ python examples/02_sunset_laporta_and_de.py
 python examples/03_nonlinear_and_baikov_export.py
 python benchmarks/compare_sota.py
 ```
+
+## Head-to-Head Benchmarks against Compiled SOTA Tools (GCP)
+
+Benchmarked on identical cloud hardware on Google Cloud Platform (`c2-standard-8`, Intel Xeon 3.10 GHz, 8 vCPUs, 32 GB RAM, Ubuntu 22.04 LTS). Raw structured timings are recorded in [`benchmarks/results_gcp.json`](benchmarks/results_gcp.json).
+
+| Benchmark / Problem Topology | SOTA Tool (C/C++/FORM) | `fold-mb` v1.2.0 | Speedup / Outcome |
+| :--- | :--- | :--- | :--- |
+| **29-Hyperplane LHC Sector** ($r=6, M=29$)<br>*(Heller–von Manteuffel / de Korte & Yu 2026)* | `Singular 4.2.1` (`slimgb`): $>60\,\text{s}$<br>`Macaulay2 1.19.1` (`gb`): $>60\,\text{s}$ | **0.2661 s**<br>*(Pass 1: 0.082 s, Pass 2: 0.132 s)* | **$> 225\times$ faster**<br>38 canonical $\text{NBC}$ terms, residual $=0$ |
+| **Double-Pentagon IBP Entry (3, 89)**<br>*(7 hyperplanes, powers $\le 3$, Bendle et al. 2020)* | `LinApart3` (Cache branch): $5.66\,\text{s}$<br>`LinApart3` (Det branch): $25.99\,\text{s}$<br>*(compiled `tform -w8`, FORM 5.0)* | **0.2998 s**<br>*(Pass 1: 0.282 s, Pass 2: 0.014 s)* | **$18.8\times$ faster** vs cache<br>**$86.7\times$ faster** vs det branch |
+| **Double-Pentagon IBP Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `LinApart3` (`tform -w8`): $0.03\,\text{s}$ | **0.0235 s** | Exact roundtrip verified |
+| **2-Loop Planar Double Box Cut Syzygies**<br>*($n=9$ Baikov variables, 7-propagator cut)* | `Singular 4.2.1` (`syz(I)` module): $>120\,\text{s}$<br>*(RAM exploded to $>752\,\text{MB}$)* | **9.086 s** (syzygies)<br>**2.502 s** (Laporta) | **$> 10.3\times$ faster**<br>Discovered 2 masters; RAM $<85\,\text{MB}$ |
+| **1-Loop Bubble Minkowski Threshold**<br>*($s=10 > 4m^2 = 4$, contour deformation)* | `pySecDec 1.6.6` (C++ QMC): $33.73\,\text{s}$<br>*(33.17 s build + 0.20 s QMC, $1.62\times 10^6$ pts)* | **0.0003 s**<br>*(exact residue continuation)* | **$> 650\times$ faster** per point<br>**$> 110,000\times$ faster** cold start |
+
