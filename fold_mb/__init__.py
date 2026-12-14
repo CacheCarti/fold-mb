@@ -87,6 +87,24 @@ from .fold_det import (
     eagon_northcott_syzygies,
     mimo_transfer_pfd,
 )
+from .fold_toric import (
+    mass_action_toric_invariants,
+    toric_binomial_reduce,
+    toric_circuits,
+    toric_lattice_basis,
+)
+from .fold_bool import (
+    bitpacked_f2_solve,
+    bool_add,
+    bool_const,
+    bool_mul,
+    bool_nullstellensatz_prove,
+    bool_var,
+    gate_and,
+    gate_not,
+    gate_or,
+    gate_xor,
+)
 
 __version__ = "1.3.0"
 
@@ -160,6 +178,20 @@ __all__ = [
     "fold_solve_0d",
     "eagon_northcott_syzygies",
     "mimo_transfer_pfd",
+    "toric_lattice_basis",
+    "toric_circuits",
+    "toric_binomial_reduce",
+    "mass_action_toric_invariants",
+    "bool_const",
+    "bool_var",
+    "bool_add",
+    "bool_mul",
+    "gate_not",
+    "gate_and",
+    "gate_xor",
+    "gate_or",
+    "bitpacked_f2_solve",
+    "bool_nullstellensatz_prove",
 ]
 
 

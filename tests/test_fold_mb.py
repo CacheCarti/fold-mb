@@ -1337,6 +1337,80 @@ def test_phase2_fold_det_eagon_northcott_and_mimo_control():
   assert sp.simplify(recon21 - h21) == 0
 
 
+def test_phase3_fold_toric_lll_and_binomial_reduction():
+  """Verify Phase 3 FOLD-Toric pure-integer LLL basis, circuits, and binomial reduction."""
+  from fold_mb.fold_toric import (
+      mass_action_toric_invariants,
+      toric_binomial_reduce,
+      toric_circuits,
+      toric_lattice_basis,
+  )
+
+  # 1. 2x2 independence contingency table model: A maps 4 cells (x00, x01, x10, x11) to row/col sums
+  a_mat = [
+      [1, 1, 0, 0],
+      [0, 0, 1, 1],
+      [1, 0, 1, 0],
+      [0, 1, 0, 1],
+  ]
+  lat = toric_lattice_basis(a_mat)
+  assert lat["nullity"] == 1
+  # Unique Markov move is (1, -1, -1, 1) (up to sign) -> x00*x11 - x01*x10
+  assert sorted(abs(v) for v in lat["basis"][0]) == [1, 1, 1, 1]
+  assert sum(lat["basis"][0]) == 0
+
+  circuits = toric_circuits(a_mat)
+  assert len(circuits) == 1
+
+  # Reduce x00^3 * x11^2 * x01 using move (1, -1, -1, 1) with cost_vec=[2, 1, 1, 1]
+  red = toric_binomial_reduce([3, 1, 0, 2], circuits, cost_vec=[2, 1, 1, 1])
+  assert red == (1, 3, 2, 0)
+
+  # 2. Chemical reaction network stoichiometry: A + B <-> C, C -> A + B (conservation laws)
+  stoich = [[-1, 1], [-1, 1], [1, -1]]
+  crnt = mass_action_toric_invariants(stoich)
+  assert crnt["n_cycles"] == 1
+  assert crnt["n_conservation_laws"] == 2
+
+
+def test_phase4_fold_bool_hardware_verification():
+  """Verify Phase 4 FOLD-Bool bit-packed F_2 Nullstellensatz formal circuit equivalence."""
+  from fold_mb.fold_bool import (
+      bool_add,
+      bool_const,
+      bool_nullstellensatz_prove,
+      bool_var,
+      gate_and,
+      gate_not,
+      gate_or,
+      gate_xor,
+  )
+
+  # Formal equivalence proof of De Morgan's Law: NOT(AND(a, b)) == OR(NOT(a), NOT(b))
+  # Vars: 0=a, 1=b, 2=t_and, 3=z_lhs, 4=na, 5=nb, 6=z_rhs
+  gates = [
+      gate_and(0, 1, 2),       # t_and = a & b
+      gate_not(2, 3),          # z_lhs = ~(a & b)
+      gate_not(0, 4),          # na = ~a
+      gate_not(1, 5),          # nb = ~b
+      gate_or(4, 5, 6),        # z_rhs = (~a) | (~b)
+      bool_add(bool_var(3), bool_var(6), bool_const(1)),  # Miter: z_lhs != z_rhs
+  ]
+  proof = bool_nullstellensatz_prove(gates, n_vars=7, max_deg=3, verify=True)
+  assert proof["proven"] is True
+  assert proof["certificate_rows"] >= 1
+
+  # Buggy miter: AND(a, b) != OR(a, b) must NOT be provable as equivalent!
+  # Vars: 0=a, 1=b, 2=z_and, 3=z_or
+  buggy_gates = [
+      gate_and(0, 1, 2),
+      gate_or(0, 1, 3),
+      bool_add(bool_var(2), bool_var(3), bool_const(1)),
+  ]
+  buggy_proof = bool_nullstellensatz_prove(buggy_gates, n_vars=4, max_deg=2, verify=True)
+  assert buggy_proof["proven"] is False
+
+
 
 
 
