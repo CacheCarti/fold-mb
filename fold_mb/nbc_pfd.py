@@ -634,3 +634,148 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
   t_total = time.perf_counter() - t_start
   return out, t_pass1, t_pass2, t_total
 
+
+def canonical_comp_indices(arr, supp_indices):
+  """Return the lexicographically first (r - |I|) variable indices completing N_I to rank r."""
+  if not supp_indices:
+    return tuple(range(arr.r))
+  if len(supp_indices) == arr.r:
+    return ()
+  n_sub = sp.Matrix([arr.normals[i] for i in supp_indices])
+  _, rev_pivots = n_sub[:, ::-1].rref()
+  pivots = {arr.r - 1 - p for p in rev_pivots}
+  return tuple(j for j in range(arr.r) if j not in pivots)
+
+
+def symbolic_support_pass1(arr, init_m=None):
+  """Discover all reachable terminal NBC exponent tuples m in Z_{\ge 0}^M with zero polynomial arithmetic.
+
+  Applies Move B (non-central circuit peel, Delta_C != 0) and Move C (central broken-circuit
+  replacement, Delta_C == 0) purely on integer exponent tuples, capturing central-flat
+  multiplicity boosts automatically.
+  """
+  M = arr.M
+  if init_m is None:
+    init_m = tuple(1 for _ in range(M))
+  else:
+    init_m = tuple(int(p) for p in init_m)
+
+  seen = {init_m}
+  stack = [init_m]
+  terminal = set()
+
+  while stack:
+    m = stack.pop()
+    supp_mask = 0
+    for i, p in enumerate(m):
+      if p > 0:
+        supp_mask |= 1 << i
+    matched = arr.find_circuit_mask(supp_mask)
+    if matched is None:
+      terminal.add(m)
+      continue
+    sub, _, delta_c = matched
+    if delta_c != 0:
+      for i in sub:
+        ml = list(m)
+        ml[i] -= 1
+        nm = tuple(ml)
+        if nm not in seen:
+          seen.add(nm)
+          stack.append(nm)
+    else:
+      i_max = sub[-1]
+      for i in sub[:-1]:
+        ml = list(m)
+        ml[i] -= 1
+        ml[i_max] += 1
+        nm = tuple(ml)
+        if nm not in seen:
+          seen.add(nm)
+          stack.append(nm)
+
+  return sorted(terminal)
+
+
+def flat_jet_simple_coefficients(num_poly, denom_forms, vars_z):
+  """Step 1 Flat-Jet fast path for squarefree hyperplane arrangements.
+
+  Enumerates 0-dimensional intersection points p_F = cap_{i in F} {H_i = 0}.
+  On simple flats (|F| == r), extracts exact scalar NBC coefficients via a single
+  1x1 evaluation c_F = P(p_F) / prod_{l not in F} H_l(p_F) with zero circuit peeling,
+  while isolating degenerate flats (|F| > r) for local central peeling.
+
+  Returns:
+      dict with keys ``'simple_flats'`` (mapping ``(lbl_tuple, (1,...,1)) -> coeff``),
+      ``'simple_points'`` (mapping ``idx_tuple -> point_dict``), and
+      ``'degenerate_flats'`` (list of ``(point_dict, idx_tuple)``).
+  """
+  from itertools import combinations
+
+  arr = HyperplaneArrangement(denom_forms, vars_z)
+  r = arr.r
+  M = arr.M
+  num_expr = sp.sympify(num_poly)
+
+  point_to_indices = {}
+  point_dicts = {}
+
+  for comb in combinations(range(M), r):
+    if HAS_FLINT:
+      flat = [arr.normals[i][j] for i in comb for j in range(r)]
+      n_mat = fmpz_mat(r, r, flat)
+      if n_mat.det() == 0:
+        continue
+      n_inv = n_mat.inv()
+      pt_tuple = []
+      for row in range(r):
+        val = sp.Integer(0)
+        for col, i in enumerate(comb):
+          c_rc = n_inv[row, col]
+          if c_rc != 0:
+            val += sp.Rational(int(c_rc.p), int(c_rc.q)) * (-arr.consts[i])
+        pt_tuple.append(sp.cancel(val))
+      pt_key = tuple(pt_tuple)
+    else:
+      n_mat = sp.Matrix([arr.normals[i] for i in comb])
+      if n_mat.det() == 0:
+        continue
+      c_vec = sp.Matrix([-arr.consts[i] for i in comb])
+      sol_v = n_mat.inv() * c_vec
+      pt_key = tuple(sp.cancel(sol_v[row]) for row in range(r))
+
+    if pt_key not in point_to_indices:
+      pt_d = dict(zip(arr.vars_z, pt_key))
+      vanishing = tuple(
+          i for i in range(M) if sp.cancel(arr.exprs[i].subs(pt_d)) == 0
+      )
+      point_to_indices[pt_key] = vanishing
+      point_dicts[pt_key] = pt_d
+
+  simple_flats = {}
+  simple_points = {}
+  degenerate_flats = []
+
+  for pt_key, vanishing in point_to_indices.items():
+    pt_d = point_dicts[pt_key]
+    if len(vanishing) == r:
+      p_val = sp.cancel(num_expr.subs(pt_d))
+      denom_prod = sp.Integer(1)
+      for l_idx in range(M):
+        if l_idx not in vanishing:
+          denom_prod *= arr.exprs[l_idx].subs(pt_d)
+      coeff = sp.cancel(p_val / denom_prod)
+      lbl_key = (tuple(arr.labels[i] for i in vanishing), (1,) * r)
+      if coeff != 0:
+        simple_flats[lbl_key] = coeff
+      simple_points[vanishing] = pt_d
+    elif len(vanishing) > r:
+      degenerate_flats.append((pt_d, vanishing))
+
+  return {
+      "simple_flats": simple_flats,
+      "simple_points": simple_points,
+      "degenerate_flats": degenerate_flats,
+  }
+
+

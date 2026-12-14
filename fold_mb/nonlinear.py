@@ -345,29 +345,81 @@ def generate_baikov_cut_syzygies(
   is_numeric = all(v.is_number for row in eq_rows_sym for v in row)
   backend = "sympy_dm"
   rank_fp = None
-  if is_numeric and HAS_FLINT:
-    n_rows = len(eq_rows_sym)
-    flat_mod = []
-    for row in eq_rows_sym:
-      for v in row:
-        q_v = sp.Rational(v)
-        num_m = int(q_v.p) % mod_prime
-        den_m = pow(int(q_v.q) % mod_prime, mod_prime - 2, mod_prime)
-        flat_mod.append((num_m * den_m) % mod_prime)
-    nm = flint.nmod_mat(n_rows, n_cols, flat_mod, mod_prime)
-    _, nullity_fp = nm.nullspace()
-    rank_fp = n_cols - nullity_fp
-    backend = "flint_nmod_mat"
+  null_rows_q = None
 
-  dm = DomainMatrix.from_Matrix(sp.Matrix(eq_rows_sym))
-  null_mat = dm.nullspace().to_Matrix()
+  if is_numeric:
+    from .finite_field import (
+        PRIMES_61,
+        crt_pair,
+        rref_nullspace_modp_flint,
+        wang_rational_reconstruct,
+    )
+
+    rat_rows = [[sp.Rational(v) for v in row] for row in eq_rows_sym]
+
+    def _rows_modp(p):
+      out_r = []
+      for row in rat_rows:
+        out_r.append([(int(q.p) * pow(int(q.q) % p, p - 2, p)) % p for q in row])
+      return out_r
+
+    p_idx = 0
+    p0 = PRIMES_61[p_idx]
+    p_idx += 1
+    piv0, free0, bas0 = rref_nullspace_modp_flint(_rows_modp(p0), n_cols, p0)
+    rank_fp = len(piv0)
+    n_null = len(bas0)
+
+    if n_null == 0:
+      null_rows_q = []
+    else:
+      crt_bas = [list(vec) for vec in bas0]
+      crt_mod = p0
+      p_ver = PRIMES_61[p_idx]
+      p_idx += 1
+      piv_v, free_v, bas_v = rref_nullspace_modp_flint(_rows_modp(p_ver), n_cols, p_ver)
+      while True:
+        all_ok = (piv_v == piv0 and free_v == free0)
+        cands = []
+        if all_ok:
+          for b_i in range(n_null):
+            row_q = []
+            for c_j in range(n_cols):
+              rec = wang_rational_reconstruct(crt_bas[b_i][c_j], crt_mod)
+              if rec is None:
+                all_ok = False
+                break
+              rn, rd = rec
+              if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != bas_v[b_i][c_j]:
+                all_ok = False
+                break
+              row_q.append(sp.Rational(rn, rd))
+            if not all_ok:
+              break
+            cands.append(row_q)
+        if all_ok:
+          null_rows_q = cands
+          break
+        if p_idx >= len(PRIMES_61):
+          raise RuntimeError("Exhausted 61-bit primes lifting Baikov RREF nullspace.")
+        for b_i in range(n_null):
+          for c_j in range(n_cols):
+            crt_bas[b_i][c_j], _ = crt_pair(crt_bas[b_i][c_j], crt_mod, bas_v[b_i][c_j], p_ver)
+        crt_mod *= p_ver
+        p_ver = PRIMES_61[p_idx]
+        p_idx += 1
+        piv_v, free_v, bas_v = rref_nullspace_modp_flint(_rows_modp(p_ver), n_cols, p_ver)
+    backend = "flint_nmod_rref_crt" if HAS_FLINT else "modp_rref_crt"
+  else:
+    dm = DomainMatrix.from_Matrix(sp.Matrix(eq_rows_sym))
+    null_mat = dm.nullspace().to_Matrix()
+    null_rows_q = [[null_mat[r_i, c] for c in range(n_cols)] for r_i in range(null_mat.rows)]
 
   syzygies = []
   b_det = sp.expand(g_mat.subs(sub).det())
   db_dz = [sp.diff(b_det, z) for z in z_vars]
 
-  for r_idx in range(null_mat.rows):
-    coeffs = [null_mat[r_idx, c] for c in range(n_cols)]
+  for r_idx, coeffs in enumerate(null_rows_q):
     phi_vec = [sp.Integer(0)] * len(z_vars)
     phi_0 = sp.Integer(0)
     for g_idx, (_, psi_vec, psi_0) in enumerate(gens):
@@ -393,4 +445,311 @@ def generate_baikov_cut_syzygies(
       "rank": rank_fp if rank_fp is not None else len(eq_rows_sym),
       "backend": backend,
   }
+
+
+def nullstellensatz_peel_modp(
+    denoms: Sequence[sp.Expr],
+    vars_x: Sequence[sp.Symbol],
+    max_deg: int = 3,
+) -> Optional[List[sp.Expr]]:
+  """Step 4 Tier 2: Spurious-pole-free F_p Nullstellensatz peel sum_i A_i(x) D_i(x) = 1.
+
+  Uses canonical flint.nmod_mat.rref() (setting free variables to 0) + CRT/Wang
+  lifting across 61-bit primes. Returns [A_1, ..., A_k] with zero spurious
+  denominators, or None if 1 is not in <D_1, ..., D_k> up to max_deg.
+  """
+  from .finite_field import (
+      PRIMES_61,
+      crt_pair,
+      rref_solve_modp_flint,
+      wang_rational_reconstruct,
+  )
+
+  vars_t = tuple(vars_x)
+  d_polys = [sp.Poly(sp.expand(d), *vars_t) for d in denoms]
+  # Only supports numeric/rational coefficients over Q[vars_x]
+  for dp in d_polys:
+    if any(not c.is_Rational for _, c in dp.terms()):
+      return None
+
+  k_den = len(d_polys)
+  d_terms = [[(exp_t, sp.Rational(c)) for exp_t, c in dp.terms()] for dp in d_polys]
+  zero_exp = (0,) * len(vars_t)
+
+  for deg_a in range(max_deg + 1):
+    monoms = _monomials_up_to_deg(vars_t, deg_a)
+    monom_exps = [
+        sp.Poly(m, *vars_t).terms()[0][0] if m != 1 else zero_exp for m in monoms
+    ]
+    n_mon = len(monoms)
+    n_cols = k_den * n_mon
+
+    row_map: Dict[Tuple[int, ...], Dict[int, sp.Rational]] = {zero_exp: {}}
+    for d_idx in range(k_den):
+      for m_idx, m_exp in enumerate(monom_exps):
+        col = d_idx * n_mon + m_idx
+        for d_exp, d_coeff in d_terms[d_idx]:
+          tot_exp = tuple(m_exp[j] + d_exp[j] for j in range(len(vars_t)))
+          rdict = row_map.setdefault(tot_exp, {})
+          rdict[col] = rdict.get(col, sp.Rational(0)) + d_coeff
+
+    all_exps = sorted(row_map.keys())
+    rhs_q = [sp.Rational(1) if e == zero_exp else sp.Rational(0) for e in all_exps]
+
+    def _build_modp(p):
+      a_rows = []
+      b_vec = [int(r.p) % p for r in rhs_q]
+      for e in all_exps:
+        rdict = row_map[e]
+        row = [0] * n_cols
+        for col, qv in rdict.items():
+          row[col] = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
+        a_rows.append(row)
+      return a_rows, b_vec
+
+    p_idx = 0
+    p0 = PRIMES_61[p_idx]
+    p_idx += 1
+    a0, b0 = _build_modp(p0)
+    sol0 = rref_solve_modp_flint(a0, b0, p0)
+    if sol0 is None:
+      continue
+
+    crt_vals = list(sol0)
+    crt_mod = p0
+    p_ver = PRIMES_61[p_idx]
+    p_idx += 1
+    av, bv = _build_modp(p_ver)
+    sol_ver = rref_solve_modp_flint(av, bv, p_ver)
+    if sol_ver is None:
+      continue
+
+    rec_q = None
+    while True:
+      cands = []
+      all_ok = True
+      for idx in range(n_cols):
+        rec = wang_rational_reconstruct(crt_vals[idx], crt_mod)
+        if rec is None:
+          all_ok = False
+          break
+        rn, rd = rec
+        if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != sol_ver[idx]:
+          all_ok = False
+          break
+        cands.append(sp.Rational(rn, rd))
+      if all_ok:
+        rec_q = cands
+        break
+      if p_idx >= len(PRIMES_61):
+        break
+      crt_vals = [crt_pair(crt_vals[i], crt_mod, sol_ver[i], p_ver)[0] for i in range(n_cols)]
+      crt_mod *= p_ver
+      p_ver = PRIMES_61[p_idx]
+      p_idx += 1
+      av, bv = _build_modp(p_ver)
+      sol_ver = rref_solve_modp_flint(av, bv, p_ver)
+      if sol_ver is None:
+        break
+
+    if rec_q is not None:
+      a_polys = []
+      for d_idx in range(k_den):
+        expr_a = sp.expand(
+            sum(rec_q[d_idx * n_mon + m_idx] * monoms[m_idx] for m_idx in range(n_mon))
+        )
+        a_polys.append(expr_a)
+      if sp.expand(sum(a_polys[i] * denoms[i] for i in range(k_den)) - 1) == 0:
+        return a_polys
+  return None
+
+
+def adjugate_sylvester_peel(
+    d1: sp.Expr, d2: sp.Expr, var: sp.Symbol
+) -> Tuple[sp.Expr, sp.Expr, sp.Expr]:
+  """Step 4 Tier 3: Pure polynomial Sylvester cofactor peel via last column of adj(S^T)."""
+  p1 = sp.Poly(sp.expand(d1), var)
+  p2 = sp.Poly(sp.expand(d2), var)
+  deg1, deg2 = p1.degree(var), p2.degree(var)
+  if deg1 <= 0 or deg2 <= 0:
+    raise ValueError(f"Both denominators must depend on {var}.")
+
+  s_mat = _sylvester_matrix_expr(p1, p2, var)
+  size = deg1 + deg2
+  res = sp.expand(s_mat.det())
+  if res == 0:
+    raise ValueError(f"Denominators share a non-trivial common factor in {var}.")
+
+  # Last column of adj(S^T) has entry r = (-1)^(r + size - 1) * det(S^T minor dropping row size-1, col r)
+  s_t = s_mat.T
+  w_col = []
+  for r_idx in range(size):
+    minor = s_t.minor_submatrix(size - 1, r_idx)
+    sign = -1 if ((size - 1 + r_idx) % 2) else 1
+    w_col.append(sp.expand(sign * minor.det()))
+
+  a1 = sp.expand(sum(w_col[r] * var ** (deg2 - 1 - r) for r in range(deg2)))
+  a2 = sp.expand(sum(w_col[deg2 + r] * var ** (deg1 - 1 - r) for r in range(deg1)))
+  if sp.expand(a1 * d1 + a2 * d2 - res) != 0:
+    raise RuntimeError("Adjugate Sylvester identity verification failed.")
+  return a1, a2, res
+
+
+def stratified_nonlinear_pfd(
+    numerator: sp.Expr,
+    denoms: Sequence[sp.Expr],
+    vars_x: Sequence[sp.Symbol],
+    init_m: Optional[Sequence[int]] = None,
+    max_null_deg: int = 3,
+) -> Tuple[Dict[Tuple[Tuple[int, int], ...], sp.Expr], List[sp.Expr], Dict[str, int]]:
+  """Step 4: 3-tier stratified nonlinear PFD (Tier 1 Linear NBC -> Tier 2 F_p Nullstellensatz -> Tier 3 Adjugate Sylvester)."""
+  from .nbc_pfd import fold_mb_nbc_reduce
+
+  vars_t = tuple(vars_x)
+  r = len(vars_t)
+  denom_list: List[sp.Expr] = [sp.expand(d) for d in denoms]
+  denom_index: Dict[sp.Expr, int] = {d: i for i, d in enumerate(denom_list)}
+
+  def _register(expr: sp.Expr) -> Tuple[sp.Expr, int]:
+    expr = sp.expand(expr)
+    if expr in denom_index:
+      return sp.Integer(1), denom_index[expr]
+    for idx, existing in enumerate(denom_list):
+      if sp.expand(expr - existing) == 0:
+        denom_index[expr] = idx
+        return sp.Integer(1), idx
+      if sp.expand(expr + existing) == 0:
+        return sp.Integer(-1), idx
+    idx = len(denom_list)
+    denom_list.append(expr)
+    denom_index[expr] = idx
+    return sp.Integer(1), idx
+
+  def _is_linear(expr: sp.Expr) -> bool:
+    return sp.Poly(expr, *vars_t).total_degree() <= 1
+
+  def _split_factors(expr: sp.Expr) -> Tuple[sp.Expr, List[Tuple[sp.Expr, int]]]:
+    expr = sp.expand(expr)
+    if not any(v in expr.free_symbols for v in vars_t):
+      return expr, []
+    fac = sp.factor_list(expr, *vars_t)
+    const = fac[0]
+    factors = []
+    for base, exp in fac[1]:
+      if not any(v in base.free_symbols for v in vars_t):
+        const = const * (base ** exp)
+      else:
+        factors.append((sp.expand(base), int(exp)))
+    return const, factors
+
+  start_pows = (
+      {i: 1 for i in range(len(denom_list))}
+      if init_m is None
+      else {i: int(m) for i, m in enumerate(init_m) if int(m) > 0}
+  )
+
+  work: List[Tuple[Dict[int, int], sp.Expr]] = [(start_pows, sp.expand(numerator))]
+  finished: Dict[Tuple[Tuple[int, int], ...], sp.Expr] = {}
+  stats = {"tier1_peels": 0, "tier2_peels": 0, "tier3_peels": 0, "spurious_denoms": 0}
+  null_cache: Dict[Tuple[int, ...], Optional[List[sp.Expr]]] = {}
+
+  while work:
+    pows, num = work.pop()
+    num = sp.expand(num)
+    if num == 0:
+      continue
+    active = [idx for idx, m in sorted(pows.items()) if m > 0]
+    if not active:
+      finished[()] = sp.simplify(finished.get((), sp.Integer(0)) + num)
+      continue
+
+    lin_idx = [idx for idx in active if _is_linear(denom_list[idx])]
+    if len(lin_idx) > 1:
+      from .arrangement import HyperplaneArrangement
+
+      lin_forms = [(f"L{idx}", denom_list[idx]) for idx in lin_idx]
+      arr_lin = HyperplaneArrangement(lin_forms, vars_t)
+      if arr_lin.find_circuit_mask((1 << len(lin_idx)) - 1) is not None:
+        lin_m = tuple(pows[idx] for idx in lin_idx)
+        nbc_lin, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), lin_forms, vars_t, init_m=lin_m)
+        lbl_to_orig = {f"L{idx}": idx for idx in lin_idx}
+        base_nonlin = {idx: pows[idx] for idx in active if idx not in lin_idx}
+        for key_l, coeff_l in nbc_lin.items():
+          new_p = dict(base_nonlin)
+          if key_l not in ((), ((), ())):
+            for lbl, pw in zip(key_l[0], key_l[1]):
+              orig_i = lbl_to_orig[lbl]
+              new_p[orig_i] = new_p.get(orig_i, 0) + int(pw)
+          work.append((new_p, sp.expand(num * coeff_l)))
+        stats["tier1_peels"] += 1
+        continue
+
+    if len(active) > r:
+      act_key = tuple(active)
+      if act_key not in null_cache:
+        null_cache[act_key] = nullstellensatz_peel_modp(
+            [denom_list[i] for i in active], vars_t, max_deg=max_null_deg
+        )
+      a_polys = null_cache[act_key]
+      if a_polys is not None:
+        for pos, drop_i in enumerate(active):
+          if a_polys[pos] == 0:
+            continue
+          new_p = dict(pows)
+          new_p[drop_i] -= 1
+          if new_p[drop_i] <= 0:
+            del new_p[drop_i]
+          work.append((new_p, sp.expand(num * a_polys[pos])))
+        stats["tier2_peels"] += 1
+        continue
+
+    if len(active) <= r:
+      jac = sp.Matrix([[sp.diff(denom_list[i], v) for v in vars_t] for i in active])
+      if jac.rank() == len(active):
+        key = tuple((idx, pows[idx]) for idx in sorted(pows) if pows[idx] > 0)
+        finished[key] = sp.simplify(finished.get(key, sp.Integer(0)) + num)
+        if finished[key] == 0:
+          del finished[key]
+        continue
+
+    peeled_t3 = False
+    for v_pos, var in enumerate(vars_t):
+      earlier = set(vars_t[:v_pos])
+      with_var = [
+          idx
+          for idx in active
+          if var in denom_list[idx].free_symbols
+          and not (denom_list[idx].free_symbols & earlier)
+      ]
+      if len(with_var) >= 2:
+        i1, i2 = with_var[0], with_var[1]
+        a1, a2, res = adjugate_sylvester_peel(denom_list[i1], denom_list[i2], var)
+        const_r, res_facs = _split_factors(res)
+        for drop_i, cof in ((i1, a1), (i2, a2)):
+          new_p = dict(pows)
+          new_p[drop_i] -= 1
+          if new_p[drop_i] <= 0:
+            del new_p[drop_i]
+          sign_acc = sp.Integer(1)
+          for rf, rexp in res_facs:
+            sgn, r_idx = _register(rf)
+            if r_idx >= len(denoms):
+              stats["spurious_denoms"] += 1
+            if rexp % 2 == 1:
+              sign_acc *= sgn
+            new_p[r_idx] = new_p.get(r_idx, 0) + rexp
+          work.append((new_p, sp.expand(num * cof * sign_acc) / const_r))
+        stats["tier3_peels"] += 1
+        peeled_t3 = True
+        break
+
+    if peeled_t3:
+      continue
+
+    key = tuple((idx, pows[idx]) for idx in sorted(pows) if pows[idx] > 0)
+    finished[key] = sp.simplify(finished.get(key, sp.Integer(0)) + num)
+    if finished[key] == 0:
+      del finished[key]
+
+  return finished, denom_list, stats
 

@@ -376,3 +376,456 @@ def fold_mb_nbc_eval_point(num_poly, denom_forms, vars_z, param_subs, init_m=Non
   return nbc_dict
 
 
+def rref_nullspace_modp_flint(rows_modp, n_cols, p):
+  """Canonical Reduced Row Echelon Form (RREF) nullspace over F_p using flint.nmod_mat.
+
+  Locks pivot and free columns identically across primes so CRT/Wang lifting
+  operates entry-by-entry on a canonical basis.
+
+  Returns:
+      (pivot_cols, free_cols, basis_vectors) where each basis vector has length n_cols.
+  """
+  n_rows = len(rows_modp)
+  if n_rows == 0:
+    eye_vecs = [[1 if j == i else 0 for j in range(n_cols)] for i in range(n_cols)]
+    return (), tuple(range(n_cols)), eye_vecs
+
+  if HAS_FLINT_MODP:
+    flat = [x % p for row in rows_modp for x in row]
+    mat = nmod_mat(n_rows, n_cols, flat, p)
+    rmat, rank = mat.rref()
+    rref_rows = [[int(rmat[i, j]) for j in range(n_cols)] for i in range(rank)]
+  else:
+    # Pure-Python RREF fallback
+    a = [[x % p for x in row] for row in rows_modp]
+    rank = 0
+    for col in range(n_cols):
+      piv = None
+      for r_i in range(rank, n_rows):
+        if a[r_i][col] != 0:
+          piv = r_i
+          break
+      if piv is None:
+        continue
+      a[rank], a[piv] = a[piv], a[rank]
+      inv_p = pow(a[rank][col], p - 2, p)
+      a[rank] = [(v * inv_p) % p for v in a[rank]]
+      for r_i in range(n_rows):
+        if r_i != rank and a[r_i][col] != 0:
+          fac = a[r_i][col]
+          a[r_i] = [(a[r_i][c] - fac * a[rank][c]) % p for c in range(n_cols)]
+      rank += 1
+    rref_rows = a[:rank]
+
+  pivot_cols = []
+  for r_i in range(rank):
+    for c_j in range(n_cols):
+      if rref_rows[r_i][c_j] != 0:
+        pivot_cols.append(c_j)
+        break
+  piv_set = set(pivot_cols)
+  free_cols = [c for c in range(n_cols) if c not in piv_set]
+
+  basis = []
+  for f_col in free_cols:
+    vec = [0] * n_cols
+    vec[f_col] = 1
+    for r_i, p_col in enumerate(pivot_cols):
+      val = rref_rows[r_i][f_col]
+      if val != 0:
+        vec[p_col] = (p - val) % p
+    basis.append(vec)
+  return tuple(pivot_cols), tuple(free_cols), basis
+
+
+def rref_solve_modp_flint(a_rows, b_vec, p):
+  """Canonical particular solution to A * x = b mod p (setting all free variables to 0).
+
+  Uses C-level flint.nmod_mat.rref() on the augmented matrix [A | b].
+  Returns solution list of length n_cols, or None if the system is inconsistent.
+  """
+  n_rows = len(a_rows)
+  if n_rows == 0:
+    return []
+  n_cols = len(a_rows[0])
+
+  if HAS_FLINT_MODP:
+    flat = []
+    for row, bi in zip(a_rows, b_vec):
+      for x in row:
+        flat.append(x % p)
+      flat.append(bi % p)
+    aug = nmod_mat(n_rows, n_cols + 1, flat, p)
+    rmat, rank = aug.rref()
+    rref_rows = [[int(rmat[i, j]) for j in range(n_cols + 1)] for i in range(rank)]
+  else:
+    a = [[x % p for x in row] + [bi % p] for row, bi in zip(a_rows, b_vec)]
+    rank = 0
+    for col in range(n_cols + 1):
+      piv = None
+      for r_i in range(rank, n_rows):
+        if a[r_i][col] != 0:
+          piv = r_i
+          break
+      if piv is None:
+        continue
+      a[rank], a[piv] = a[piv], a[rank]
+      inv_p = pow(a[rank][col], p - 2, p)
+      a[rank] = [(v * inv_p) % p for v in a[rank]]
+      for r_i in range(n_rows):
+        if r_i != rank and a[r_i][col] != 0:
+          fac = a[r_i][col]
+          a[r_i] = [(a[r_i][c] - fac * a[rank][c]) % p for c in range(n_cols + 1)]
+      rank += 1
+    rref_rows = a[:rank]
+
+  sol = [0] * n_cols
+  for r_i in range(rank):
+    piv_c = None
+    for c_j in range(n_cols + 1):
+      if rref_rows[r_i][c_j] != 0:
+        piv_c = c_j
+        break
+    if piv_c == n_cols:
+      return None
+    if piv_c is not None:
+      sol[piv_c] = rref_rows[r_i][n_cols] % p
+  return sol
+
+
+def _monomial_exps_up_to_deg(n_vars, max_deg):
+  """Generate all exponent tuples of length n_vars with sum <= max_deg."""
+  if n_vars == 0:
+    return [()]
+  out = []
+
+  def _rec(pos, rem, cur):
+    if pos == n_vars - 1:
+      for e in range(rem + 1):
+        out.append(tuple(cur + [e]))
+      return
+    for e in range(rem + 1):
+      _rec(pos + 1, rem - e, cur + [e])
+
+  _rec(0, max_deg, [])
+  return out
+
+
+def build_nbc_ansatz_basis(arr, init_m, deg_p):
+  """Step 2: Construct the complete canonical NBC ansatz basis for direct F_p reconstruction.
+
+  Uses ``symbolic_support_pass1`` to capture central-flat multiplicity boosts and
+  enumerates all lower-rank numerator-cancellation sub-exponents ``a' <= a`` with
+  complementary monomials ``z_{C(I')}^beta`` of degree ``|beta| <= deg_p - sum(a - a')``.
+
+  Returns:
+      Sorted list of ``(supp_indices, pows_tuple, comp_indices, beta_tuple)`` basis items.
+  """
+  from itertools import product
+  from .nbc_pfd import canonical_comp_indices, symbolic_support_pass1
+
+  terminal_ms = symbolic_support_pass1(arr, init_m)
+  comp_cache = {}
+  basis_set = set()
+
+  for m in terminal_ms:
+    supp = tuple(i for i, p in enumerate(m) if p > 0)
+    a_full = tuple(m[i] for i in supp)
+    for a_sub in product(*(range(ai + 1) for ai in a_full)):
+      delta = sum(a_full[k] - a_sub[k] for k in range(len(supp)))
+      if delta > deg_p:
+        continue
+      rem_deg = deg_p - delta
+      sub_supp = tuple(supp[k] for k in range(len(supp)) if a_sub[k] > 0)
+      sub_pows = tuple(a_sub[k] for k in range(len(supp)) if a_sub[k] > 0)
+      if sub_supp not in comp_cache:
+        comp_cache[sub_supp] = canonical_comp_indices(arr, sub_supp)
+      comp_idx = comp_cache[sub_supp]
+      for beta in _monomial_exps_up_to_deg(len(comp_idx), rem_deg):
+        basis_set.add((sub_supp, sub_pows, comp_idx, beta))
+
+  return sorted(basis_set, key=lambda x: (len(x[0]), x[0], x[1], x[3]))
+
+
+def _poly_add_modp(a, b, p):
+  n = max(len(a), len(b))
+  out = [((a[i] if i < len(a) else 0) + (b[i] if i < len(b) else 0)) % p for i in range(n)]
+  while len(out) > 1 and out[-1] == 0:
+    out.pop()
+  return out
+
+
+def _poly_mul_modp(a, b, p):
+  out = [0] * (len(a) + len(b) - 1)
+  for i, ai in enumerate(a):
+    if ai == 0:
+      continue
+    for j, bj in enumerate(b):
+      if bj:
+        out[i + j] = (out[i + j] + ai * bj) % p
+  while len(out) > 1 and out[-1] == 0:
+    out.pop()
+  return out
+
+
+def _poly_div_linear_modp(coeffs, root, p):
+  """Divide poly(t) by (t - root) mod p; returns (quotient, remainder)."""
+  n = len(coeffs) - 1
+  if n == 0:
+    return [0], coeffs[0] % p
+  q = [0] * n
+  rem = coeffs[-1] % p
+  for i in range(n - 1, -1, -1):
+    q[i] = rem
+    rem = (coeffs[i] + rem * root) % p
+  while len(q) > 1 and q[-1] == 0:
+    q.pop()
+  return q, rem
+
+
+def thiele_detect_degrees_modp(oracle_modp, arr, p=None, max_probes=80, seed=424242):
+  """Step 2 auto-detector: 1D random-line Thiele rational interpolation over F_p."""
+  import random
+
+  p = p or PRIMES_61[0]
+  rng = random.Random(seed)
+  r = arr.r
+  M = arr.M
+
+  c_mod = []
+  for c in arr.consts:
+    q = sp.Rational(c)
+    c_mod.append((int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
+
+  for _ in range(50):
+    x0 = [rng.randint(10, 10**6) for _ in range(r)]
+    v = [rng.randint(10, 10**6) for _ in range(r)]
+    slopes = [sum(arr.normals[i][j] * v[j] for j in range(r)) % p for i in range(M)]
+    if any(s == 0 for s in slopes):
+      continue
+    roots = [
+        (-(sum(arr.normals[i][j] * x0[j] for j in range(r)) + c_mod[i]) * pow(slopes[i], p - 2, p)) % p
+        for i in range(M)
+    ]
+    if len(set(roots)) == M:
+      break
+  else:
+    raise RuntimeError("Could not find a generic probe line for Thiele detection.")
+
+  root_set = set(roots)
+  ts, ys, a_cf = [], [], []
+
+  def _eval_cf(t_val):
+    if not a_cf:
+      return 0
+    num, den = a_cf[-1], 1
+    for k in range(len(a_cf) - 2, -1, -1):
+      if num == 0:
+        return None
+      num, den = (a_cf[k] * num + ((t_val - ts[k]) % p) * den) % p, num
+    if den == 0:
+      return None
+    return (num * pow(den, p - 2, p)) % p
+
+  t_cand = 1
+  consec_ok = 0
+  for _ in range(max_probes):
+    while t_cand in root_set:
+      t_cand += 1
+    x_pt = tuple((x0[j] + t_cand * v[j]) % p for j in range(r))
+    y_val = oracle_modp(x_pt, p) % p
+
+    if len(a_cf) >= 2 and _eval_cf(t_cand) == y_val:
+      consec_ok += 1
+      if consec_ok >= 2:
+        break
+      t_cand += 1
+      continue
+
+    consec_ok = 0
+    cur = y_val
+    valid_step = True
+    for k in range(len(a_cf)):
+      diff = (cur - a_cf[k]) % p
+      if diff == 0:
+        valid_step = False
+        break
+      cur = ((t_cand - ts[k]) * pow(diff, p - 2, p)) % p
+    if not valid_step:
+      t_cand += 1
+      continue
+    ts.append(t_cand)
+    ys.append(y_val)
+    a_cf.append(cur)
+    t_cand += 1
+
+  num_p, den_p = [a_cf[-1]], [1]
+  for k in range(len(a_cf) - 2, -1, -1):
+    lin = [(-ts[k]) % p, 1]
+    new_num = _poly_add_modp(_poly_mul_modp([a_cf[k]], num_p, p), _poly_mul_modp(lin, den_p, p), p)
+    num_p, den_p = new_num, num_p
+
+  init_m = []
+  rem_d = list(den_p)
+  for r_i in roots:
+    mult = 0
+    while len(rem_d) > 1:
+      q_d, r_d = _poly_div_linear_modp(rem_d, r_i, p)
+      if r_d == 0:
+        mult += 1
+        rem_d = q_d
+      else:
+        break
+    init_m.append(mult)
+
+  deg_n = len(num_p) - 1 if any(num_p) else 0
+  deg_d = len(den_p) - 1
+  deg_p = max(0, deg_n - max(0, deg_d - sum(init_m)))
+  return tuple(init_m), int(deg_p), len(ts) + consec_ok
+
+
+def reconstruct_nbc_blackbox(
+    oracle_modp,
+    denom_forms,
+    vars_z,
+    init_m=None,
+    deg_p=None,
+    frozen_coeffs=None,
+    seed=1337,
+):
+  """Step 2: Direct canonical NBC-basis reconstruction from a black-box F_p oracle."""
+  import random
+  from .arrangement import HyperplaneArrangement
+
+  arr = HyperplaneArrangement(denom_forms, vars_z)
+  r = arr.r
+  M = arr.M
+
+  thiele_probes = 0
+  if init_m is None or deg_p is None:
+    det_m, det_deg, thiele_probes = thiele_detect_degrees_modp(
+        oracle_modp, arr, p=PRIMES_61[0], seed=seed + 17
+    )
+    if init_m is None:
+      init_m = det_m
+    if deg_p is None:
+      deg_p = det_deg
+
+  basis = build_nbc_ansatz_basis(arr, init_m, deg_p)
+  frozen_map = {}
+  if frozen_coeffs:
+    lbl_to_idx = {lbl: i for i, lbl in enumerate(arr.labels)}
+    for (lbls, pows), val in frozen_coeffs.items():
+      s_idx = tuple(lbl_to_idx[l] for l in lbls)
+      frozen_map[(s_idx, tuple(pows), (), ())] = sp.Rational(val)
+
+  free_basis = [b for b in basis if b not in frozen_map]
+  n_free = len(free_basis)
+
+  def _eval_basis_item(item, x_pt, h_vals, p):
+    supp, pows, comp_idx, beta = item
+    num_v = 1
+    for c_i, b_e in zip(comp_idx, beta):
+      if b_e:
+        num_v = (num_v * pow(x_pt[c_i], b_e, p)) % p
+    den_v = 1
+    for s_i, pw in zip(supp, pows):
+      den_v = (den_v * pow(h_vals[s_i], pw, p)) % p
+    return (num_v * pow(den_v, p - 2, p)) % p
+
+  def _solve_one_prime(p, rng_seed):
+    rng = random.Random(rng_seed)
+    c_mod = [
+        (int(sp.Rational(c).p) * pow(int(sp.Rational(c).q) % p, p - 2, p)) % p
+        for c in arr.consts
+    ]
+    fr_mod = {
+        k: (int(v.p) * pow(int(v.q) % p, p - 2, p)) % p for k, v in frozen_map.items()
+    }
+    a_rows, b_vec = [], []
+    n_needed = n_free + 2
+    while len(a_rows) < n_needed:
+      x_pt = tuple(rng.randint(2, p - 2) for _ in range(r))
+      h_vals = [
+          (sum(arr.normals[i][j] * x_pt[j] for j in range(r)) + c_mod[i]) % p
+          for i in range(M)
+      ]
+      if any(hv == 0 for hv in h_vals):
+        continue
+      y_val = oracle_modp(x_pt, p) % p
+      for fk, fv in fr_mod.items():
+        y_val = (y_val - fv * _eval_basis_item(fk, x_pt, h_vals, p)) % p
+      row = [_eval_basis_item(item, x_pt, h_vals, p) for item in free_basis]
+      a_rows.append(row)
+      b_vec.append(y_val)
+    sol = rref_solve_modp_flint(a_rows, b_vec, p) if n_free > 0 else []
+    if sol is None:
+      raise RuntimeError(f"Inconsistent NBC black-box linear system mod {p}.")
+    return sol, len(a_rows)
+
+  prime_idx = 0
+  p0 = PRIMES_61[prime_idx]
+  prime_idx += 1
+  sol0, probes_per_prime = _solve_one_prime(p0, seed)
+
+  crt_vals = list(sol0)
+  crt_mod = p0
+  used_primes = [p0]
+
+  p_ver = PRIMES_61[prime_idx]
+  prime_idx += 1
+  sol_ver, _ = _solve_one_prime(p_ver, seed + 999)
+
+  rec_rats = None
+  while True:
+    cands = []
+    all_ok = True
+    for idx in range(n_free):
+      rec = wang_rational_reconstruct(crt_vals[idx], crt_mod)
+      if rec is None:
+        all_ok = False
+        break
+      rn, rd = rec
+      if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != sol_ver[idx]:
+        all_ok = False
+        break
+      cands.append(sp.Rational(rn, rd))
+    if all_ok:
+      rec_rats = cands
+      break
+    if prime_idx >= len(PRIMES_61):
+      raise RuntimeError("Exhausted 61-bit primes during NBC black-box reconstruction.")
+    used_primes.append(p_ver)
+    crt_vals = [crt_pair(crt_vals[i], crt_mod, sol_ver[i], p_ver)[0] for i in range(n_free)]
+    crt_mod *= p_ver
+    p_ver = PRIMES_61[prime_idx]
+    prime_idx += 1
+    sol_ver, _ = _solve_one_prime(p_ver, seed + 999 * prime_idx)
+
+  out = {}
+  all_items = list(frozen_map.items()) + list(zip(free_basis, rec_rats))
+  for (supp, pows, comp_idx, beta), coeff in all_items:
+    if coeff == 0:
+      continue
+    key = (tuple(arr.labels[i] for i in supp), pows) if supp else ((), ())
+    mon = sp.Integer(1)
+    for c_i, b_e in zip(comp_idx, beta):
+      if b_e:
+        mon *= arr.vars_z[c_i] ** b_e
+    out[key] = sp.expand(out.get(key, sp.Integer(0)) + coeff * mon)
+
+  out = {k: v for k, v in out.items() if v != 0}
+  stats = {
+      "init_m": init_m,
+      "deg_p": deg_p,
+      "basis_size": len(basis),
+      "frozen_count": len(frozen_map),
+      "probes_per_prime": probes_per_prime,
+      "thiele_probes": thiele_probes,
+      "primes_used": len(used_primes) + 1,
+      "nonzero_terms": len(out),
+  }
+  return out, stats
+
+
+

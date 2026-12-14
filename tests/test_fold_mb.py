@@ -1022,5 +1022,96 @@ def test_canonical_nbc_uniqueness_and_lower_rank_cancellation():
     assert res == ref
 
 
+def test_step1_flat_jet_and_step2_blackbox_nbc_reconstruction():
+  """Verify Step 1 Flat-Jet simple-flat extraction and Step 2 direct F_p NBC black-box reconstruction."""
+  from fold_mb.finite_field import reconstruct_nbc_blackbox
+  from fold_mb.nbc_pfd import flat_jet_simple_coefficients
+
+  x1, x2, x3 = sp.symbols("x1 x2 x3")
+  forms = [
+      ("H0", x1), ("H1", x2), ("H2", x1 + x2),
+      ("H3", x3), ("H4", x1 + x3 - 1), ("H5", x2 + x3 - 2),
+  ]
+  P = 3 * x1**2 - 5 * x2 * x3 + 7 * x1 - 11
+
+  fj = flat_jet_simple_coefficients(P, forms, (x1, x2, x3))
+  assert len(fj["simple_flats"]) == 8
+  assert len(fj["degenerate_flats"]) == 3
+
+  def oracle(pt, p):
+    a, b, c = pt
+    num = (3 * a * a - 5 * b * c + 7 * a - 11) % p
+    den = (a * b * (a + b) * c * (a + c - 1) * (b + c - 2)) % p
+    return (num * pow(den, p - 2, p)) % p
+
+  nbc, stats = reconstruct_nbc_blackbox(
+      oracle, forms, (x1, x2, x3), frozen_coeffs=fj["simple_flats"]
+  )
+  assert stats["init_m"] == (1, 1, 1, 1, 1, 1)
+  assert stats["deg_p"] == 2
+  assert stats["nonzero_terms"] == 20
+  assert stats["frozen_count"] == 8
+
+  dmap = dict(forms)
+  recon = sum(
+      val / sp.Mul(*(dmap[l] ** pw for l, pw in zip(lbls, pows))) if lbls else val
+      for (lbls, pows), val in nbc.items()
+  )
+  orig = P / sp.Mul(*(e for _, e in forms))
+  assert sp.simplify(recon - orig) == 0
+
+
+def test_step3_baikov_sunrise_flint_rref_crt_syzygies():
+  """Verify Step 3 canonical flint.nmod_mat.rref() + CRT/Wang on 2-loop 3-mass on-shell sunrise."""
+  from fold_mb.nonlinear import generate_baikov_cut_syzygies, gram_matrix_from_scalar_products
+
+  z1, z2, z3, z4, z5, s, m1, m2, m3 = sp.symbols("z1 z2 z3 z4 z5 s m1 m2 m3")
+  l1_sq = z1 + m1
+  l2_sq = z2 + m2
+  l1_l2 = sp.Rational(1, 2) * (z3 + m3 - l1_sq - l2_sq - s - 2 * z4 - 2 * z5)
+  g_sun = gram_matrix_from_scalar_products(
+      2, 1, (z1, z2, z3, z4, z5),
+      {(0, 0): l1_sq, (0, 1): l1_l2, (0, 2): z4, (1, 1): l2_sq, (1, 2): z5, (2, 2): s},
+  )
+  psub = {s: 11, m1: 2, m2: 3, m3: 5}
+  r1 = generate_baikov_cut_syzygies(g_sun, (z1, z2, z3, z4, z5), 2, (0, 1, 2), max_deg=1, param_subs=psub)
+  assert r1["n_syzygies"] == 1
+  assert "rref_crt" in r1["backend"]
+
+  r2 = generate_baikov_cut_syzygies(g_sun, (z1, z2, z3, z4, z5), 2, (0, 1, 2), max_deg=2, param_subs=psub)
+  assert r2["n_syzygies"] == 33
+  assert "rref_crt" in r2["backend"]
+
+
+def test_step4_stratified_nonlinear_pfd_3tier():
+  """Verify Step 4 3-tier stratified nonlinear PFD (Nullstellensatz + Adjugate Sylvester)."""
+  from fold_mb.nonlinear import (
+      adjugate_sylvester_peel,
+      nullstellensatz_peel_modp,
+      stratified_nonlinear_pfd,
+  )
+
+  x, y = sp.symbols("x y")
+  D1, D2, D3 = x**2 - y - 1, x * y - 2, y**2 + x - 3
+
+  a_pols = nullstellensatz_peel_modp([D1, D2, D3], (x, y), max_deg=3)
+  assert a_pols is not None
+  assert sp.expand(a_pols[0] * D1 + a_pols[1] * D2 + a_pols[2] * D3 - 1) == 0
+
+  # Intersecting pair falls back cleanly to Tier 3 adjugate Sylvester
+  assert nullstellensatz_peel_modp([D1, D2], (x, y), max_deg=3) is None
+  a1, a2, res = adjugate_sylvester_peel(D1, D2, x)
+  assert sp.expand(res - (-y**3 - y**2 + 4)) == 0
+  assert sp.expand(a1 * D1 + a2 * D2 - res) == 0
+
+  # Recursive 3-tier PFD with arbitrary multiplicities init_m=(2, 1, 1) and zero spurious poles
+  terms, dlist, stats = stratified_nonlinear_pfd(1, [D1, D2, D3], (x, y), init_m=(2, 1, 1))
+  assert stats["tier2_peels"] >= 2
+  assert stats["spurious_denoms"] == 0
+  recon = sum(v / sp.Mul(*(dlist[i] ** pw for i, pw in k)) for k, v in terms.items())
+  assert sp.simplify(recon - 1 / (D1**2 * D2 * D3)) == 0
+
+
+
 
 
