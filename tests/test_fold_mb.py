@@ -358,3 +358,334 @@ def test_mb_shift_algebra_lemma21():
   nbc = reduce_sunset_mb_rhs_fold(-z1 * (d / 2 - nu1 - z1), nu1, nu2, nu3, d, z1, z2)
   assert isinstance(nbc, dict) and len(nbc) > 0
 
+
+
+def test_finite_field_crt_wang():
+  """Verify CRT + Wang rational reconstruction and modp Pass 2 backend."""
+  from fold_mb.finite_field import (
+      PRIMES_61,
+      crt_list,
+      fold_mb_nbc_eval_point,
+      wang_rational_reconstruct,
+  )
+
+  # Test CRT + Wang on a large negative rational
+  num, den = -12345678901234567, 987654321
+  primes = PRIMES_61[:3]
+  residues = [(num * pow(den, -1, p)) % p for p in primes]
+  comb, mod = crt_list(residues, primes)
+  rec = wang_rational_reconstruct(comb, mod)
+  assert rec is not None
+  assert sp.Rational(rec[0], rec[1]) == sp.Rational(num, den)
+
+  # Test modp backend on 4-var planar box
+  z1, z2, z3, z4 = sp.symbols("z1 z2 z3 z4")
+  d, nu1, nu2, nu3, nu4, nu5, nu6 = sp.symbols("d nu1 nu2 nu3 nu4 nu5 nu6")
+  nu12, nu23 = nu1 + nu2, nu2 + nu3
+  nu123, nu456 = nu1 + nu2 + nu3, nu4 + nu5 + nu6
+  nu_box = nu123 + nu456
+  H1, H2, H3, H4 = -z1, -z2, -z3, -z4
+  H5b = d / 2 - nu12 - z1 - z3 - 1
+  H6b = d / 2 - nu23 - z2 - z3 - 1
+  H7b = nu123 - d / 2 + z1 + z2 + z3 - z4 - 1
+  H8b = d - nu456 - z1 - z2 + z4 - 1
+  H9b = nu_box - d + z1 + z2 + z3 - 1
+  denom_4 = [("H5m", H5b), ("H6m", H6b), ("H7m", H7b), ("H8m", H8b), ("H9m", H9b)]
+  num_4 = H1 * H2 * H3 * H4
+
+  nbc_modp, _, _, _ = fold_mb_nbc_reduce(
+      num_4, denom_4, (z1, z2, z3, z4), backend="modp"
+  )
+  assert len(nbc_modp) == 30
+  assert _nbc_residual_exact(nbc_modp, denom_4, num_4) == 0
+
+  # Test rational probe evaluation
+  sub = {d: sp.Rational(5, 2), nu1: 1, nu2: 1, nu3: 1, nu4: 1, nu5: 1, nu6: 1}
+  nbc_pt = fold_mb_nbc_eval_point(num_4, denom_4, (z1, z2, z3, z4), sub)
+  assert len(nbc_pt) > 0
+
+
+def test_6fold_modp_pfd():
+  """Verify 6-fold (r=6), 8-hyperplane, 4-parameter reduction via auto modp backend."""
+  z1, z2, z3, z4, z5, z6 = sp.symbols("z1 z2 z3 z4 z5 z6")
+  a1, a2, a3, a4 = sp.symbols("a1 a2 a3 a4")
+  vars_6 = (z1, z2, z3, z4, z5, z6)
+  denom_6 = [
+      ("D1", z1 + a1),
+      ("D2", z2 + a2),
+      ("D3", z3 + a3),
+      ("D4", z4 + a4),
+      ("D5", z5 + z1 - z2 + 1),
+      ("D6", z6 + z3 - z4 + 2),
+      ("D7", z1 + z2 + z5 - a1 - a2),
+      ("D8", z3 + z4 + z6 + a3 - a4),
+  ]
+  num_6 = z1 * z2 * z3 * z4
+  res_6, _, _, _ = fold_mb_nbc_reduce(num_6, denom_6, vars_6, backend="auto")
+  assert len(res_6) == 36
+  assert _nbc_residual_exact(res_6, denom_6, num_6) == 0
+
+
+def test_barnes_pruner_first_and_second():
+  """Verify automated 1st and 2nd Barnes Lemma variable elimination."""
+  from fold_mb.barnes_pruner import prune_barnes_lemmas
+
+  z1, z2, a, b, c, dv, e = sp.symbols("z1 z2 a b c dv e")
+
+  # 2nd Barnes Lemma collapse
+  pr2 = prune_barnes_lemmas(
+      [a + z1, b + z1, c + z1, dv - z1, e - z1],
+      [a + b + c + dv + e + z1],
+      [],
+      (z1,),
+  )
+  assert pr2["vars_z"] == ()
+  assert pr2["pruned_vars"] == [(z1, "second_barnes")]
+  expected_2 = (
+      sp.gamma(a + dv)
+      * sp.gamma(a + e)
+      * sp.gamma(b + dv)
+      * sp.gamma(b + e)
+      * sp.gamma(c + dv)
+      * sp.gamma(c + e)
+      / (sp.gamma(a + b + dv + e) * sp.gamma(a + c + dv + e) * sp.gamma(b + c + dv + e))
+  )
+  assert sp.simplify(pr2["prefactor"] - expected_2) == 0
+
+  # Nested 2-fold -> 1-fold via 1st Barnes collapse
+  pr_nest = prune_barnes_lemmas(
+      [-z1, a + z1, b + z1, 1 - z1 - z2, -z2, c + z2],
+      [],
+      [],
+      (z1, z2),
+  )
+  assert (z1, "first_barnes") in pr_nest["pruned_vars"]
+
+
+def test_symanzik_and_loop_by_loop_sunset():
+  """Verify Symanzik graph/propagator equivalence and loop-by-loop minimal-fold MB."""
+  from fold_mb.feynman_to_mb import (
+      global_symanzik_to_mb,
+      loop_by_loop_feynman_to_mb,
+      symanzik_from_graph,
+      symanzik_from_propagators,
+  )
+
+  m1, m2, m3, d, nu1, nu2, nu3 = sp.symbols("m1 m2 m3 d nu1 nu2 nu3")
+  k1, k2, p, p2 = sp.symbols("k1 k2 p p2")
+
+  U_g, F_g, al_g, L_g = symanzik_from_graph(
+      [(0, 1), (0, 1), (0, 1)], masses2=[m1, m2, m3]
+  )
+  U_p, F_p, _, _, L_p = symanzik_from_propagators(
+      (k1, k2), [(k1, m1, nu1), (k2, m2, nu2), (k1 + k2, m3, nu3)]
+  )
+  assert L_g == 2 and L_p == 2
+  assert sp.expand(U_g - U_p) == 0
+  assert sp.expand(F_g - F_p) == 0
+
+  mb_glob = global_symanzik_to_mb(U_g, F_g, al_g, (nu1, nu2, nu3), d, L_g, prune=True)
+  assert len(mb_glob["pruned_vars"]) >= 1
+
+  mb_vac = loop_by_loop_feynman_to_mb(
+      (k1, k2), [(k1, m1, nu1), (k2, m2, nu2), (k1 + k2, m3, nu3)], d
+  )
+  assert len(mb_vac["vars_z"]) == 2
+
+  mb_off = loop_by_loop_feynman_to_mb(
+      (k1, k2),
+      [(k1, m1, nu1), (k2, m2, nu2), (k1 + k2 + p, m3, nu3)],
+      d,
+      kin_subs={p**2: p2},
+  )
+  assert len(mb_off["vars_z"]) == 3
+
+
+def test_end_to_end_propagators_to_epsilon_bubble():
+  """Verify propagators -> loop_by_loop_feynman_to_mb -> fold_mb_epsilon_resolve pipeline."""
+  from fold_mb.feynman_to_mb import loop_by_loop_feynman_to_mb
+
+  k1, k2, p, Q2, m2, eps = sp.symbols("k1 k2 p Q2 m2 eps")
+  d = 4 - 2 * eps
+  mb = loop_by_loop_feynman_to_mb(
+      (k1,),
+      [(k1, m2, 1), (k1 + p, m2, 1)],
+      d,
+      kin_subs={p**2: Q2},
+      signature="euclidean",
+  )
+  assert len(mb["vars_z"]) == 1
+  pole_part, verts, _ = fold_mb_epsilon_resolve(
+      mb["gamma_num"],
+      mb["gamma_den"],
+      mb["kin_factors"],
+      mb["vars_z"],
+      eps,
+      eta_init=(-0.1,),
+      eta_fin=(-0.1,),
+      eps_init=0.25,
+      max_pole_shift=0,
+      order_eps=0,
+  )
+  assert len(verts) == 1
+  assert sp.simplify(pole_part - 1 / eps) == 0
+
+  p1, p2, p3, s, t = sp.symbols("p1 p2 p3 s t")
+  box_kin = {
+      p1**2: 0,
+      p2**2: 0,
+      p3**2: 0,
+      (p1 + p2 + p3) ** 2: 0,
+      p1 * p2: s / 2,
+      p2 * p3: t / 2,
+      p1 * p3: -(s + t) / 2,
+  }
+  mb_box = loop_by_loop_feynman_to_mb(
+      (k1,),
+      [(k1, m2, 1), (k1 + p1, m2, 1), (k1 + p1 + p2, m2, 1), (k1 + p1 + p2 + p3, m2, 1)],
+      d,
+      kin_subs=box_kin,
+      signature="minkowski",
+  )
+  assert len(mb_box["vars_z"]) == 2
+
+  dbox_props = [
+      (k1, 0, 1),
+      (k1 + p1, 0, 1),
+      (k1 + p1 + p2, 0, 1),
+      (k2, 0, 1),
+      (k2 + p1 + p2, 0, 1),
+      (k2 + p1 + p2 + p3, 0, 1),
+      (k1 - k2, 0, 1),
+  ]
+  mb_dbox = loop_by_loop_feynman_to_mb(
+      (k1, k2), dbox_props, d, kin_subs=box_kin, signature="minkowski"
+  )
+  assert len(mb_dbox["vars_z"]) == 5
+  assert len(mb_dbox["pruned_vars"]) == 2
+
+
+
+def test_sunset_gauss_manin_diff_eq_and_flatness():
+  """Verify exact symbolic 4x4 Gauss-Manin connection matrices and zero curvature."""
+  from scipy import integrate
+  from fold_mb.diff_eq import build_sunset_diff_eq, verify_connection_flatness
+
+  A_dict, masters, mass2, d_sym = build_sunset_diff_eq(symbolic=True)
+  curvatures = verify_connection_flatness(A_dict, mass2)
+  for _, fmat in curvatures.items():
+    assert all(x == 0 for x in fmat)
+
+  d_val = 2.5
+  m_vals = (1.3, 2.7, 4.1)
+
+  def J_num(n1, n2, n3):
+    if n1 == 0:
+      return float(
+          sp.gamma(n2 - d_val / 2)
+          / sp.gamma(n2)
+          * (m_vals[1] ** (d_val / 2 - n2))
+          * sp.gamma(n3 - d_val / 2)
+          / sp.gamma(n3)
+          * (m_vals[2] ** (d_val / 2 - n3))
+      )
+    if n2 == 0:
+      return float(
+          sp.gamma(n1 - d_val / 2)
+          / sp.gamma(n1)
+          * (m_vals[0] ** (d_val / 2 - n1))
+          * sp.gamma(n3 - d_val / 2)
+          / sp.gamma(n3)
+          * (m_vals[2] ** (d_val / 2 - n3))
+      )
+    if n3 == 0:
+      return float(
+          sp.gamma(n1 - d_val / 2)
+          / sp.gamma(n1)
+          * (m_vals[0] ** (d_val / 2 - n1))
+          * sp.gamma(n2 - d_val / 2)
+          / sp.gamma(n2)
+          * (m_vals[1] ** (d_val / 2 - n2))
+      )
+    nu = n1 + n2 + n3
+    pref = float(sp.gamma(nu - d_val) / (sp.gamma(n1) * sp.gamma(n2) * sp.gamma(n3)))
+    v, _ = integrate.dblquad(
+        lambda x2, x1: (x1 ** (n1 - 1))
+        * (x2 ** (n2 - 1))
+        * ((1 - x1 - x2) ** (n3 - 1))
+        * ((x1 * x2 + x2 * (1 - x1 - x2) + (1 - x1 - x2) * x1) ** (-d_val / 2))
+        * ((x1 * m_vals[0] + x2 * m_vals[1] + (1 - x1 - x2) * m_vals[2]) ** (d_val - nu)),
+        0.0,
+        1.0,
+        0.0,
+        lambda x1: 1.0 - x1,
+        epsabs=1e-13,
+        epsrel=1e-13,
+    )
+    return pref * v
+
+  I_vec = sp.Matrix([J_num(*m[1:]) for m in masters])
+  sub = {
+      d_sym: sp.Rational(5, 2),
+      mass2[0]: sp.Rational(13, 10),
+      mass2[1]: sp.Rational(27, 10),
+      mass2[2]: sp.Rational(41, 10),
+  }
+  for idx, tgt in enumerate([(2, 1, 1), (1, 2, 1), (1, 1, 2)]):
+    rhs_val = float((A_dict[mass2[idx]].subs(sub) * I_vec)[0])
+    lhs_val = -J_num(*tgt)
+    assert abs(lhs_val - rhs_val) / abs(lhs_val) < 1e-13
+
+
+def test_polylog_and_blueprint_c_elliptic_eps_form():
+  """Verify polylog Magnus/Lee eps-form and Blueprint C elliptic Wronskian stripping."""
+  from fold_mb.diff_eq import (
+      blueprint_c_elliptic_eps_form,
+      extract_sector_picard_fuchs,
+      polylog_canonical_eps_form,
+  )
+
+  x, eps = sp.symbols("x eps")
+
+  # Polylogarithmic 2x2 non-canonical Fuchsian DE -> exact eps * A_tilde
+  A_poly = sp.Matrix([
+      [-1 / x, 0],
+      [1 / (x * (x - 1)), (-1 + eps) / (x - 1) + eps / x],
+  ])
+  pf_poly = extract_sector_picard_fuchs(A_poly, x, eps)
+  assert pf_poly["sector"] == "polylog"
+  A_can, _, A_tilde_poly = polylog_canonical_eps_form(A_poly, x, eps)
+  assert eps not in A_tilde_poly.free_symbols
+  assert sp.simplify(A_can - eps * A_tilde_poly) == sp.zeros(2, 2)
+
+  # Elliptic 2x2 sunrise maximal-cut DE -> Blueprint C Wronskian + quasi-period eps-form
+  p2 = x * (x - 1) * (x - 9)
+  p1 = (3 * x**2 - 20 * x + 9) + eps * (4 * x**2 - 22 * x + 12)
+  p0 = (x - 3) + eps * (2 * x - 4) + eps**2 * (x - 1)
+  A_ell = sp.Matrix([[0, 1], [-p0 / p2, -p1 / p2]])
+
+  pf_ell = extract_sector_picard_fuchs(A_ell, x, eps)
+  assert pf_ell["sector"] == "elliptic" and pf_ell["order"] == 2
+
+  A_eps_ell, _, A_tilde_ell, pf_data = blueprint_c_elliptic_eps_form(A_ell, x, eps)
+  assert eps not in A_tilde_ell.free_symbols
+  assert sp.simplify(A_eps_ell - eps * A_tilde_ell) == sp.zeros(2, 2)
+  assert sp.simplify(pf_data["wronskian"] - 1 / p2) == 0
+
+
+def test_mb_kinematic_derivative_nbc():
+  """Verify MB kinematic differentiation and NBC reduction pipeline."""
+  from fold_mb.diff_eq import mb_differentiate_kinematic
+  from fold_mb.feynman_to_mb import loop_by_loop_feynman_to_mb
+
+  k1, p, Q2, m2, eps = sp.symbols("k1 p Q2 m2 eps")
+  d = 4 - 2 * eps
+  mb = loop_by_loop_feynman_to_mb(
+      (k1,), [(k1, m2, 1), (k1 + p, m2, 1)], d, kin_subs={p**2: Q2}, signature="euclidean"
+  )
+  deriv = mb_differentiate_kinematic(
+      mb["gamma_num"], mb["gamma_den"], mb["kin_factors"], mb["vars_z"], Q2, mb["prefactor"]
+  )
+  z1 = mb["vars_z"][0]
+  assert sp.simplify(deriv["num_multiplier"] - z1 / Q2) == 0
+

@@ -343,7 +343,7 @@ def _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z):
   return out
 
 
-def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None):
+def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto"):
   """Two-pass Gröbner-free FOLD-MB partial-fraction reduction onto the NBC basis.
 
   Parameters:
@@ -352,6 +352,7 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None):
       vars_z: Sequence of integration variables.
       init_m: Optional tuple of initial non-negative denominator powers.
               Defaults to (1, ..., 1) of length len(denom_forms).
+      backend: Pass 2 execution backend ('auto', 'flint', 'modp', or 'sympy').
 
   Returns:
       (nbc_dict, t_pass1, t_pass2, t_total)
@@ -410,13 +411,30 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None):
 
   # --- PASS 2: One cached affine chart substitution per distinct NBC simplex I ---
   t_p2_start = time.perf_counter()
-  if HAS_FLINT:
-    try:
-      out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
-    except Exception:
-      out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
-  else:
+  if backend == "sympy":
     out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
+  elif backend == "modp":
+    from .finite_field import pass2_modp
+
+    out = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z)
+  elif backend == "flint":
+    out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+  else:
+    if HAS_FLINT:
+      try:
+        if arr.r >= 6:
+          from .finite_field import HAS_FLINT_MODP, pass2_modp
+
+          if HAS_FLINT_MODP:
+            out = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z)
+          else:
+            out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+        else:
+          out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+      except Exception:
+        out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
+    else:
+      out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
 
   t_pass2 = time.perf_counter() - t_p2_start
   t_total = time.perf_counter() - t_start
