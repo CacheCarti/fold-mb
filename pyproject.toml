@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fold-mb"
-version = "0.8.0"
+version = "1.0.0"
 description = "Gröbner-free multi-loop Mellin-Barnes integral reduction and ghost-regulated epsilon expansion via Finite Orbit-Lattice Decomposition"
 readme = "README.md"
 requires-python = ">=3.10"

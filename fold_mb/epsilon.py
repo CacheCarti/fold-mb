@@ -549,6 +549,7 @@ def fold_mb_epsilon_resolve(
     eps_init,
     max_pole_shift=2,
     order_eps=0,
+    return_leftovers=False,
 ):
   """Arbitrary-r FOLD-MB Axiom I + Axiom IV epsilon -> 0 pinch resolution & Laurent expansion.
 
@@ -605,6 +606,7 @@ def fold_mb_epsilon_resolve(
 
   # Combine 0D vertices and analytic 1D Barnes leftover integrals
   all_terms = [val for _, _, val in vertices_0d]
+  unreduced_leftovers = []
   for gn, gd, kf, pf, fv, fe in leftovers:
     if len(fv) == 1:
       b_res = _barnes1_eval(gn, gd, kf, pf, fv[0], fe[0], eps, delta)
@@ -612,6 +614,14 @@ def fold_mb_epsilon_resolve(
         b_res = _barnes2_eval(gn, gd, kf, pf, fv[0], fe[0], eps, delta)
       if b_res is not None:
         all_terms.append(b_res)
+      else:
+        unreduced_leftovers.append(
+            ([h.subs(delta, 0) for h in gn], [d.subs(delta, 0) for d in gd], kf, pf.subs(delta, 0), fv, fe)
+        )
+    elif len(fv) >= 2:
+      unreduced_leftovers.append(
+          ([h.subs(delta, 0) for h in gn], [d.subs(delta, 0) for d in gd], kf, pf.subs(delta, 0), fv, fe)
+      )
 
   # Step 1: Take ghost regulator limit delta -> 0 FIRST (all negative powers of delta must cancel)
   tot_delta = {}
@@ -635,6 +645,8 @@ def fold_mb_epsilon_resolve(
   ghost_free_simplified = sp.simplify(ghost_free_rewritten)
   laurent_eps = sp.series(ghost_free_simplified, eps, 0, order_eps).removeO()
   t_elapsed = time.perf_counter() - t0
+  if return_leftovers:
+    return sp.expand(laurent_eps), vertices_0d, t_elapsed, unreduced_leftovers
   return sp.expand(laurent_eps), vertices_0d, t_elapsed
 
 

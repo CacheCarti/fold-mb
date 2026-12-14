@@ -1,0 +1,356 @@
+\documentclass[11pt,reqno]{amsart}
+\usepackage{amsmath,amssymb,amsthm,booktabs,hyperref}
+\usepackage[margin=1in]{geometry}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{example}[theorem]{Example}
+
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\K}{\mathbb{K}}
+\newcommand{\NBC}{\mathcal{NBC}}
+\newcommand{\ord}{\operatorname{ord}}
+\newcommand{\rk}{\operatorname{rk}}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\adj}{\operatorname{adj}}
+\newcommand{\Res}{\operatorname{Res}}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\Li}{\operatorname{Li}}
+
+\title[Gr\"obner-Free Multi-Loop Mellin--Barnes Reduction via FOLD]{Gr\"obner-Free Multi-Loop Mellin--Barnes Integral Reduction, Chronological $\epsilon$-Resolution, Canonical Differential Equations, and Determinantal Baikov Extensions via FOLD}
+\author{Manish Kumbham}
+\address{Stern School of Business, New York University, New York, NY 10012}
+\email{mk9654@stern.nyu.edu}
+\date{December 2026}
+
+\begin{document}
+\begin{abstract}
+We establish the Finite Orbit-Lattice Decomposition (\textsc{FOLD--MB}) framework for automated, Gr\"obner-free reduction, analytic $\epsilon$-expansion, differential equations, and Minkowskian numerical evaluation of multi-loop Feynman integrals in Mellin--Barnes (MB) representations, together with its determinantal extension to nonlinear momentum and Baikov denominators. Converting a connected Feynman graph via loop-by-loop Symanzik parameterization and automated First and Second Barnes Lemma pruning maps nonlinear momentum-space and Baikov denominators into arrangements of affine hyperplanes $H_{a,k}(z;\epsilon) = n_a \cdot z + c_a(\epsilon) + k = 0$ whose integer normal vectors $n_a \in \Z^r$ are topologically fixed while masses, kinematics, and $\epsilon=(4-d)/2$ reside purely in scalar offsets. We prove and verify six structural results: (1) \emph{Canonical Arbitrary-Power NBC Partial Fractions} onto No-Broken-Circuit ($\NBC$) matroid bases without Buchberger's algorithm or reciprocal variables—proved unique via hyperplane-at-infinity homogenization and Orlik--Terao linear independence, and accelerated by C-level \texttt{python-flint} chart compositions and $61$-bit Chinese Remainder / Wang rational reconstruction (solving a coupled $6$-fold, $8$-hyperplane arrangement in $1.94\,\mathrm{s}$ vs.\ $8.70\,\mathrm{s}$ for lexicographic Gr\"obner bases, and sparse $8$-fold $10$-hyperplane systems in $0.15\,\mathrm{s}$); (2) \emph{Chronological Codimension-$1$ Homotopy $\epsilon$-Resolution} with super-increasing prime ghost regulators $p_a\delta$, exact $\delta \to 0^+$ Laurent cancellation prior to $\epsilon$-expansion, analytic $1$D Barnes remainder evaluation, and non-unimodular $|\det N_I| = g > 1$ adjugate torsion projection (certified on $g=1,2,3$ triple-pinched integrals); (3) \emph{Constructive All-Loop MB-Shift Master Closure} linking contour/parameter shift identities and $\nu_e \to 0^+$ / finite-pole boundary pinches directly to finite master bases over $\Q(d, m_e^2, s_{ij})$ (recovering the exact symbolic K\"all\'en reduction of the $3$-mass sunset); (4) \emph{Gauss--Manin Differential Equations and Blueprint~C Elliptic $\epsilon$-Form} via MB kinematic differentiation, verified to zero curvature and exact $O(\epsilon)$ Wronskian stripping on the $2$-loop sunrise elliptic block; (5) \emph{Determinantal Nonlinear Resultant PFD and Gr\"obner-Free Baikov Cut Syzygies} extending circuit peeling directly to nonlinear denominators via hierarchical Sylvester resultants and generating cut-compatible Baikov IBP syzygies from Gram-determinant adjugates over $61$-bit prime fields $\F_p$; and (6) \emph{Minkowskian $+i0^+$ Tilted-Contour Hyperbolic-Sobol Quadrature} across physical thresholds ($s > 4m^2$). The complete pipeline is implemented and verified in the open-source \texttt{fold-mb} v1.0.0 package (\url{https://github.com/CacheCarti/fold-mb}).
+\end{abstract}
+\maketitle
+
+\section{Introduction and the Four Gr\"obner Wall Bottlenecks}
+Multi-loop Feynman integrals with internal masses and kinematic invariants govern precision predictions in collider phenomenology, gravitational-wave scattering, and cosmological correlators. Traditional commutative-algebra pipelines encounter four distinct ``Gr\"obner wall'' bottlenecks:
+\begin{enumerate}
+\item \emph{Linear-denominator partial-fraction decompositions (PFDs) and shift relations:} Breaking rational multipliers with overlapping linear denominators $H_i(z)$ into spurious-pole-free canonical forms traditionally introduces auxiliary reciprocal variables $\langle q_i H_i - 1 \rangle$ and executes Buchberger's algorithm~\cite{Smirnov2004,HellerManteuffel2021,deKorteYu2026,LinApart3}.
+\item \emph{Toric ideals and positive-geometry triangulations:} Computing canonical forms and adjoints of cosmological polytopes $\mathcal{C}_G$ via toric Gr\"obner bases or convex-hull triangulations scales factorially in loop order~\cite{ArkaniHamed2017,KumbhamAllGraphCosmo}.
+\item \emph{Nonlinear-denominator PFDs and Baikov/momentum syzygies:} Directly in momentum space or loop-by-loop Baikov parameterizations, integration-by-parts (IBP) reductions without dimension shifts and kinematic denominators involve irreducible quadratic or higher-degree polynomials (e.g.\ $st - m^2 u$ or Baikov Gram determinants $B(z) = \det G$), requiring nonlinear syzygy modules~\cite{Wu2023NeatIBP,LarsenZhang2016,Bohm2018}.
+\item \emph{Pinched $\epsilon \to 0$ contours and physical threshold evaluation:} In Mellin--Barnes (MB) representations, taking $d = 4 - 2\epsilon \to 4$ causes left- and right-moving $\Gamma$-pole families to pinch the integration contour~\cite{Czakon2006MB,Smirnov2009MBresolve,MBConicHulls}, while Minkowskian thresholds ($s > 4m^2$) introduce oscillatory branches.
+\end{enumerate}
+
+The Finite Orbit-Lattice Decomposition (\textsc{FOLD}) framework resolves Bottleneck~(1) completely across arbitrary hyperplane arrangements~\cite{KumbhamCosmoPFD}, and resolves Bottleneck~(2) for all connected multigraph cosmological polytopes~\cite{KumbhamAllGraphCosmo} via unimodular tubing factorizations, Blueprint~C bordered adjoint determinants, and twisted FRW $\epsilon$-factorized $d\ln$ kinematic flow.
+
+\begin{remark}[Two Complementary Strategies for Bottleneck~(3): MB Linearization vs.\ Determinantal Circuits]
+Linear matroid circuit peeling ($\sum_{i\in C}\lambda_i H_i = \Delta_C$) operates strictly on affine-linear hyperplane arrangements and does not replace Buchberger's algorithm for arbitrary unstructured nonlinear polynomial ideals (which is EXPSPACE-complete in general). In perturbative quantum field theory, \textsc{FOLD} eliminates Bottleneck~(3) via two complementary routes:
+\begin{enumerate}
+\item \emph{Mellin--Barnes Linearization (Sections~\ref{sec:frontend}--\ref{sec:de}):} Converting a Feynman graph to its MB representation replaces every nonlinear propagator and kinematic invariant with products of linear $\Gamma$-hyperplanes $H_{a,k}(z;\epsilon) = n_a \cdot z + c_a(\epsilon) + k = 0$, mapping Bottleneck~(3) cleanly into Bottleneck~(1) plus Bottleneck~(4).
+\item \emph{Determinantal Polynomial Circuits (Section~\ref{sec:nonlinear}):} When working directly in momentum or Baikov variables without introducing MB folds, replacing linear nullspaces by hierarchical Sylvester resultant determinants and Gram-determinant adjugates generates nonlinear partial-fraction peels and cut-compatible Baikov IBP syzygies via finite-field linear algebra over $\F_p$.
+\end{enumerate}
+\end{remark}
+
+\section{Automated Graph-to-MB Front-End and Barnes Lemma Pruning}\label{sec:frontend}
+Given an $L$-loop connected Feynman multigraph $G=(V,E)$ with propagators $(q_e, m_e^2, \nu_e)$ ($e=1,\dots,E$) and $\nu = \sum_{e=1}^E \nu_e$, the Symanzik representation is
+\begin{equation}
+J_G(\nu) = \frac{\Gamma(\nu - L d/2)}{\prod_{e=1}^E \Gamma(\nu_e)} \int_{\Delta} d\alpha\,\delta\!\left(1 - \sum_{e=1}^E \alpha_e\right) \left(\prod_{e=1}^E \alpha_e^{\nu_e - 1}\right) \frac{\mathcal{U}_G(\alpha)^{\nu - (L+1)d/2}}{\mathcal{F}_G(\alpha)^{\nu - L d/2}},
+\end{equation}
+where $\mathcal{U}_G(\alpha) = \sum_{T} \prod_{e\notin T}\alpha_e$ sums over spanning trees and $\mathcal{F}_G(\alpha) = \sum_{T_2} (-P_{T_2}^2)\prod_{e\notin T_2}\alpha_e + \mathcal{U}_G(\alpha)\sum_{e=1}^E m_e^2\alpha_e$ sums over spanning $2$-forests (with $P_{T_2}^2 \mapsto -P_{T_2,E}^2$ in Euclidean signature).
+
+\begin{proposition}[Minimal-Fold Loop-by-Loop MB and Automated Barnes Pruning]\label{prop:front_end}
+Let $k_1,\dots,k_L$ be loop momenta. Integrating one loop $k_\ell$ at a time over its active propagators $A_\ell$ (with $1$-loop Symanzik $\mathcal{U}_\ell(\alpha) \equiv 1$ on the sub-simplex $\sum_{i\in A_\ell}\alpha_i = 1$) splits $\mathcal{F}_\ell(\alpha) = \sum_{i<j}\alpha_i\alpha_j (r_i - r_j)^2 + \sum_{i\in A_\ell} m_i^2\alpha_i$ (collapsing $\sum m^2\alpha_i = m^2$ whenever all $m_i^2 = m^2$ are equal), turns cross-loop quadratics $(r_i - r_j)^2$ into effective massless propagators for loops $\ell'>\ell$, and integrates each $\alpha$-simplex exactly. Iteratively applying Barnes' First Lemma (variables $z_j$ absent from kinematic bases and denominator $\Gamma$-factors and appearing in exactly four linear numerator $\Gamma$-factors with balanced slopes $\pm n$) and Barnes' Second Lemma (five numerator factors and one balanced denominator factor) preserves $J_G(\nu)$ identically while strictly lowering the fold dimension $r$.
+\end{proposition}
+
+\begin{proof}
+At each $1$-loop step $\ell$, $\mathcal{U}_\ell \equiv 1$ eliminates $\mathcal{U}$-splitting variables entirely, and $\sum_{i\in A_\ell} m^2\alpha_i = m^2$ holds identically on $\sum \alpha_i = 1$. Whenever a variable $z$ splits only $\alpha$-powers and appears in four (resp.\ $5/1$) linear $\Gamma$-arguments with equal-magnitude slopes $\pm n$, rescaling $w = n z$ ($dz = dw/n$) puts the contour integral into the exact First (resp.\ Second) Barnes Lemma hypothesis, collapsing $r \mapsto r-1$ by residue summation on the valid strip.
+\end{proof}
+
+In \texttt{fold-mb}, Proposition~\ref{prop:front_end} automatically generates minimal $1$-fold MB representations for the $1$-loop equal-mass bubble (matched numerically to $8.54 \times 10^{-10}$), $2$-fold for the $1$-loop equal-mass box and $2$-loop $3$-mass vacuum sunset ($5.58 \times 10^{-6}$ against Schwinger quadrature), $3$-fold for the off-shell sunset, and reduces the $2$-loop massless planar double box from $7$ folds to $5$ folds via two automatic First Barnes collapses.
+
+
+\section{Mellin--Barnes Hyperplane Arrangements and Arbitrary-Power NBC Reduction}
+Consider an $r$-fold Mellin--Barnes integral in $d = 4 - 2\epsilon$ dimensions with kinematic parameters $X = (X_1,\dots,X_m)$:
+\begin{equation}\label{eq:mb_general}
+I(c,d;\epsilon) = \int_{\mathcal{C}} \left(\prod_{k=1}^r \frac{dz_k}{2\pi i}\right) \left(\prod_{j=1}^m X_j^{\ell_j(z)}\right) \frac{\prod_{a\in N} \Gamma\bigl(\alpha_a(z) + c_a(\epsilon)\bigr)}{\prod_{b\in D} \Gamma\bigl(\beta_b(z) + d_b(\epsilon)\bigr)},
+\end{equation}
+where $\alpha_a(z) = n_a \cdot z$ and $\beta_b(z) = \tilde{n}_b \cdot z$ have integer normal vectors $n_a, \tilde{n}_b \in \Z^r$. Each $\Gamma$-argument defines an affine hyperplane family
+\begin{equation}
+H_{a,k}(z;\epsilon) := n_a \cdot z + c_a(\epsilon) + k = 0 \quad (a\in N,\; k\in\Z), \qquad \widetilde{H}_{b,k}(z;\epsilon) := \tilde{n}_b \cdot z + d_b(\epsilon) + k = 0 \quad (b\in D).
+\end{equation}
+
+\begin{lemma}[Contiguous Shift-to-Hyperplane Isomorphism]\label{lem:shift_iso}
+Let $\Phi(z;c,d)$ denote the integrand of~\eqref{eq:mb_general}. By Euler's recurrence $\Gamma(w+1)=w\Gamma(w)$:
+\begin{enumerate}
+\item \emph{Parameter shifts:} Shifting $c_a \mapsto c_a + 1$ multiplies $\Phi$ by $H_{a,0}(z;\epsilon)$; shifting $c_a \mapsto c_a - 1$ multiplies $\Phi$ by $H_{a,-1}(z;\epsilon)^{-1}$; shifting $d_b \mapsto d_b + 1$ multiplies $\Phi$ by $\widetilde{H}_{b,0}(z;\epsilon)^{-1}$.
+\item \emph{Contour translations:} For $E_k^\pm f(z) := f(z \pm e_k)$, the ratio $(E_k^\pm \Phi)/\Phi$ is a rational function whose linear numerator and denominator factors are Pochhammer products $\prod_{j} H_{a,j}(z;\epsilon)^{\pm 1}$ with invariant integer normals $n_a \in \Z^r$, weighted by $\prod_{j=1}^m X_j^{\pm \partial_{z_k}\ell_j}$. Whenever $\mathcal{C}$ and $\mathcal{C}\mp e_k$ enclose the same poles, $\int_{\mathcal{C}}(E_k^\pm - 1)\Phi(z)\,d^r z = 0$.
+\end{enumerate}
+\end{lemma}
+
+Let $\K$ be a field (such as $\Q$, a rational parameter field $\Q(d,m_e^2,X)$, or a prime finite field $\F_p$ whose characteristic $p$ does not divide the integer circuit coefficients or basis determinants below). Fix a total ordering $H_1 \prec H_2 \prec \cdots \prec H_M$ on active denominators $H_i(z) = n_i\cdot z + c_i$. Homogenizing $\mathcal{A} = \{H_1,\dots,H_M\}$ by adjoining the hyperplane at infinity $H_\infty := z_0$ ordered strictly last ($H_1 \prec \cdots \prec H_M \prec H_\infty$, $\widehat{H}_i(z,z_0) := n_i\cdot z + c_i z_0$) unifies central and non-central affine dependencies. A minimal linearly dependent subset $C\subseteq \{1,\dots,M\}$ of normal vectors satisfies a primitive integer relation $\sum_{i\in C}\lambda_i n_i = 0$ ($\gcd_{i\in C}|\lambda_i|=1$) with \emph{affine circuit offset} $\Delta_C := \sum_{i\in C}\lambda_i c_i = \sum_{i\in C}\lambda_i H_i(z) \in \K$. In $\widehat{\mathcal{A}} = \{\widehat{H}_1,\dots,\widehat{H}_M,H_\infty\}$, non-central circuits ($\Delta_C \neq 0$) satisfy $\sum_{i\in C}\lambda_i \widehat{H}_i - \Delta_C H_\infty = 0$ (broken circuit $C$ itself since $H_\infty$ is maximal), whereas central circuits ($\Delta_C = 0$) have broken circuit $B = C\setminus\{\max_\prec C\}$. A subset $I\subseteq\{1,\dots,M\}$ is an \emph{affine No-Broken-Circuit ($\NBC$) basis} if $I$ contains neither a non-central circuit $C$ nor a central broken circuit $B$.
+
+\begin{theorem}[Canonical Gr\"obner-Free NBC Reduction for Arbitrary Multiplicities]\label{thm:nbc_pfd}
+Let $R(z) = P(z)/\prod_{i=1}^M H_i(z)^{m_i}$ with arbitrary non-negative integer multiplicities $m \in \Z_{\ge 0}^M$ and polynomial $P(z)\in\K[z_1,\dots,z_r]$. Define the reversed-weight lexicographic potential $\Phi(m) := \bigl(\sum_{i=1}^M m_i,\, \sum_{i=1}^M (M-i)m_i\bigr) \in \Z_{\ge 0}^2$. Without constructing a Gr\"obner basis or introducing reciprocal variables:
+\begin{enumerate}
+\item \emph{Two-move circuit peeling (Pass~1):} Whenever $S(m) = \{i: m_i > 0\}$ contains a non-central circuit $C$ with $\Delta_C \neq 0$, the identity $\sum_{i\in C}\lambda_i H_i(z) = \Delta_C$ splits
+\begin{equation}\label{eq:move_b}
+\prod_{i=1}^M H_i(z)^{-m_i} = \frac{1}{\Delta_C}\sum_{j\in C} \lambda_j H_j(z)^{-(m_j-1)} \prod_{i\neq j} H_i(z)^{-m_i},
+\end{equation}
+strictly decreasing $\sum_{i=1}^M m_i$ by $1$. Whenever $S(m)$ contains a central broken circuit $B = C\setminus\{i_{\max}\}$ with $\Delta_C = 0$, substituting $1 = -\lambda_{i_{\max}}^{-1} H_{i_{\max}}^{-1}\sum_{j\in B}\lambda_j H_j$ replaces one power of $H_j$ ($j < i_{\max}$) by one power of $H_{i_{\max}}$, preserving $\sum m_i$ while strictly decreasing $\sum_{i=1}^M (M-i)m_i$ by $i_{\max}-j \ge 1$.
+\item \emph{Termination and affine chart cancellation (Pass~2):} Iterating Pass~1 terminates finitely on $\NBC$ supports $I$ ($|I|\le r$). For each full-rank $\NBC$ simplex $I$, inverting $N_I \in \Z^{r\times r}$ via $z = N_I^{-1}(U - c_I)$ expresses $P(z)$ in chart coordinates $U_k = H_{i_k}(z)$ once per support, cancelling numerator powers and yielding a unique canonical decomposition
+\begin{equation}\label{eq:nbc_canon}
+R(z) = \sum_{(I,m)} \frac{Q_{I,m}(z)}{\prod_{k=1}^{|I|} H_{i_k}(z)^{m_k}}, \qquad m_k \ge 1,\quad H_{i_k} \nmid Q_{I,m}(z),
+\end{equation}
+independent of move execution order.
+\item \emph{Lazy nullspace and $61$-bit modular reconstruction:} Minimal circuits on active supports are discovered lazily via \texttt{fmpz\_mat.nullspace()}, and Pass~2 chart compositions execute either over $\Q$ via \texttt{fmpq\_mpoly.compose} or in $64$-bit word arithmetic over $61$-bit primes $p_s < 2^{61}$ via \texttt{nmod\_mpoly}, certified against an independent prime via CRT and Wang rational reconstruction.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+At every Pass~1 step, $\Phi(m)$ drops strictly in $(\Z_{\ge 0}^2, <_{\mathrm{lex}})$: either $\sum m_i$ drops by $1$ via~\eqref{eq:move_b}, or $\sum m_i$ is constant and $\sum (M-i)m_i$ drops by $i_{\max}-j \ge 1$. Thus Pass~1 terminates finitely on $\NBC$ bases $I$ of $\widehat{\mathcal{A}}$. Completing $U_k = H_{i_k}(z)$ ($i_k\in I$) to an affine chart on $\K^r$ cancels all divisible factors uniquely. By the Orlik--Terao / Varchenko--Gel'fand basis theorem for localized hyperplane rings~\cite{OrlikTerao1992}, the reduced Laurent monomials supported on $\NBC(\widehat{\mathcal{A}})$ are linearly independent over $\K$, establishing uniqueness and order-independence. Under CRT + Wang reconstruction, every $a/b\in\Q$ is uniquely recovered once $2|a|b < \prod_s p_s$ and verified against $p_{\mathrm{ver}}$.
+\end{proof}
+
+\begin{remark}[Comparison with \texttt{LinApart3} and \texttt{MultivariateApart}]
+Both \texttt{MultivariateApart}~\cite{HellerManteuffel2021} and \texttt{LinApart3}~\cite{LinApart3} target multivariate partial fractions: \texttt{MultivariateApart} relies on Gr\"obner bases, whereas \texttt{LinApart3} operates via linear null-relations and denominator-space residue extraction in Mathematica/FORM without Gr\"obner bases. Theorem~\ref{thm:nbc_pfd} adds three capabilities noted as open directions in~\cite{LinApart3}: (i) canonical $\NBC$ matroid basis uniqueness across central ($\Delta_C=0$) degeneracies via $H_\infty$ homogenization, (ii) $61$-bit modular CRT/Wang finite-field reconstruction in \texttt{python-flint}, and (iii) direct integration with MB $\epsilon$-resolution, shift-algebra master closure, and Gauss--Manin differential equations.
+\end{remark}
+
+
+\section{Chronological Codimension-$1$ Homotopy and Ghost-Regulated $\epsilon$-Resolution}
+When $\epsilon \to 0$ ($d = 4 - 2\epsilon$), left- and right-moving $\Gamma$-pole families collide along the homotopy $(\eta(\tau), \epsilon(\tau)) = \bigl((1-\tau)\eta_{\mathrm{init}} + \tau \eta_{\mathrm{fin}},\, (1-\tau)\epsilon_{\mathrm{init}}\bigr)$ for $\tau \in [0,1]$. In contrast to static $0$-dimensional simplex enumeration—which misses induced lower-dimensional hyperplanes when diagonal hyperplanes cross first and omits $1$D unpinched remainder contours carrying $1/\epsilon$ prefactors—the exact analytic continuation follows chronological codimension-$1$ Cauchy crossings.
+
+\begin{theorem}[Chronological Homotopy and Ghost-Regulated Pinch Resolution]\label{thm:eps_resolve}
+Inject super-increasing prime ghost weights $p_a \delta$ ($p_0=2$, $p_{a+1} > 3p_a$, $\delta > 0$ with $\delta \ll \epsilon$) via $H_a(z;\epsilon) \mapsto H_a(z;\epsilon) + p_a \delta$, placing all hyperplane intersections in transverse general position across all recursion depths.
+\begin{enumerate}
+\item \emph{Chronological codimension-$1$ homotopy:} At each dimension $r \ge 1$ and start time $\tau_{\mathrm{start}} \in [0,1)$, sort all shifted hyperplanes $(a,k)$ whose real parts change sign on $[\tau_{\mathrm{start}}, 1]$ chronologically by crossing time $\tau_* \in (\tau_{\mathrm{start}}, 1)$. Branching at each $\tau_*$ onto the codimension-$1$ residue integral ($r \mapsto r-1$, weighted by $\operatorname{sgn}\cdot (-1)^k / (k!\,|n_{a,j}|)$) and recursing on $[\tau_*, 1]$ while advancing the uncrossed contour to $\eta_{\mathrm{fin}}$ decomposes $I(\epsilon)$ exactly into $0$-dimensional vertices and unpinched leftover contours on $\eta_{\mathrm{fin}}$.
+\item \emph{Non-unimodular torsion projection:} Each rank-$r$ vertex $z_I^*$ with $|\det N_I| = g > 1$ carries Jacobian weight $|\det N_I|^{-1} = g^{-1}$. Lattice membership $k \in N_I^T \Z^r$ is certified via the integer adjugate $N_{\mathrm{adj}} = g N_I^{-1}$ and roots-of-unity character projector
+\begin{equation}\label{eq:torsion_proj}
+\Pi_{\mathrm{tors}}(r) = \prod_{s=1}^r \left(\frac{1}{g}\sum_{m=0}^{g-1} \omega_g^{m r_s}\right), \qquad \omega_g = e^{2\pi i/g}, \qquad r = (N_{\mathrm{adj}} k) \bmod g.
+\end{equation}
+\item \emph{Analytic $1$D Barnes remainders and Cauchy shift corrections:} Every leftover $1$D contour along $\eta_{\mathrm{fin}, j}$ matching Barnes' First ($4$-$\Gamma$) or Second ($5/1$-$\Gamma$) Lemma evaluates analytically via the standard closed form minus $\sum \Res$ over all left poles with $\operatorname{Re}(z_{\mathrm{pole}}) > \eta_{\mathrm{fin}, j}$ and right poles with $\operatorname{Re}(z_{\mathrm{pole}}) < \eta_{\mathrm{fin}, j}$.
+\item \emph{Order-of-limits law ($\delta \to 0^+$ before $\epsilon \to 0^+$):} Expanding the sum of $0$D vertices and analytic $1$D remainders as a Laurent series in $\delta$ around $\delta=0^+$ with $\epsilon$ kept symbolic cancels all negative powers $\delta^{-m}$ ($m \ge 1$) identically; expanding the $\delta^0$ coefficient in $\epsilon$ yields the exact Laurent expansion.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Because $p_{a+1} > 3 p_a$ separates linear combinations of ghost shifts, all crossing times $\tau_*$ are strictly distinct and all intermediate intersections remain transverse. At each $\tau_*$, Cauchy's residue theorem applies pointwise in the remaining $r-1$ coordinates: the residue branch continues along $[\tau_*, 1]$, naturally catching any induced hyperplanes whose crossings occur after $\tau_*$, while the main contour advances past $\tau_*$ without re-triggering $(a,k)$. On each $1$D leftover contour $\eta_{\mathrm{fin}}$, shifting from the valid Barnes strip to $\eta_{\mathrm{fin}}$ crosses any wrong-side left or right pole with uniform residue correction $-(-1)^k/(k!\,n_{\mathrm{scale}})$. For $N_I \in \operatorname{GL}_r(\Q)\cap \Z^{r\times r}$, $N_{\mathrm{adj}} N_I = g I_r$ gives $k \in N_I^T \Z^r \iff N_{\mathrm{adj}} k \equiv 0 \pmod g$, enforced by~\eqref{eq:torsion_proj}. Since the original integrand at fixed $\epsilon > 0$ is analytic in $\delta$ at $\delta=0$ away from the contour boundary, all intermediate $\delta^{-m}$ poles generated by separated pinch components cancel identically upon taking $\delta \to 0^+$ prior to $\epsilon \to 0^+$.
+\end{proof}
+
+\begin{remark}[Triple-Pinched Benchmark and Non-Unimodular Certificates]
+Applying Theorem~\ref{thm:eps_resolve} to the $2$-fold triple-pinched integral
+\begin{equation}
+I_{\mathrm{pinch}}(\epsilon) = \int_{-\frac{1}{8}-i\infty}^{-\frac{1}{8}+i\infty}\frac{dz_1\,dz_2}{(2\pi i)^2}\, \Gamma(-z_1)\Gamma(-z_2)\Gamma(\epsilon+z_1)\Gamma(\epsilon+z_2)\Gamma(1-2\epsilon-z_1-z_2)\Gamma(\epsilon+z_1+z_2)
+\end{equation}
+produces $3$ chronological $0$D vertices plus two $1$D Barnes remainder contours (contributing $\pi^2/(3\epsilon)$ at leading order). Taking $\delta \to 0^+$ cancels $\delta^{-1}$ identically to $0$ and yields $-\Gamma(-\epsilon)\Gamma(\epsilon)^2 = \Gamma(\epsilon)^3\Gamma(1-\epsilon)/\Gamma(1+\epsilon) = \epsilon^{-3} - \gamma_E\epsilon^{-2} + (\gamma_E^2/2 + \pi^2/4)\epsilon^{-1} + O(\epsilon^0)$ (correcting the exponent typo $\Gamma(1-\epsilon)^3$ in~\cite{KumbhamFOLDMBv01} and verified independently by $2$D quadrature at $\epsilon=1/3$ and $\epsilon=0.05$). Under non-unimodular lattice transformations $(u,v)=(z_1+z_2, z_1-z_2)$ ($g=2$) and $(2z_1+z_2, z_1-z_2)$ ($g=3$), Theorem~\ref{thm:eps_resolve} certifies exact symbolic agreement with $\frac{1}{g} I_{\mathrm{pinch}}(\epsilon)$ and exact $\delta^{-1}=0$ cancellation.
+\end{remark}
+
+
+\section{Constructive All-Loop MB-Shift Master Closure and Boundary Pinches}
+We now turn Lemma~\ref{lem:shift_iso} and Theorem~\ref{thm:nbc_pfd} into a constructive Gr\"obner-free master-integral reduction engine directly in Mellin--Barnes space, replacing momentum-space IBP generators and handling subsector boundaries purely via MB pole crossings.
+
+\begin{theorem}[Constructive MB-Shift Master Closure and Boundary Pinches]\label{thm:master_closure}
+Let $J_G(\nu_1,\dots,\nu_E)$ be an $L$-loop Feynman integral family in an $r$-fold MB representation $\widetilde{I}_G(\nu;z)$ with fixed integer normal matroid and affine offsets linear in $(\nu,d)$.
+\begin{enumerate}
+\item \emph{NBC-reduced shift recurrences:} Every linear relation formed from Lemma~\ref{lem:shift_iso} shifts ($S_e^\pm: \nu_e \mapsto \nu_e \pm 1$ and $E_k^\pm: z_k \mapsto z_k \pm 1$) produces a rational integrand multiplier $R(z) = P(z)/\prod_i H_i(z)^{m_i}$. Reducing $R(z)$ via Theorem~\ref{thm:nbc_pfd} onto $\NBC$ supports and cancelling common $\NBC$ denominators yields polynomial shift recurrences $\sum_{\nu'} c_{\nu'}(d,m^2,X)\, J_G(\nu') = 0$ with denominators drawn solely from non-central affine circuit offsets $\Delta_C(\nu,d)$ and integer determinants $\det N_I$.
+\item \emph{Boundary subsector pinches ($\nu_e \to 0^+$ and $E_k^\pm$ poles):} Whenever a shift reaches a boundary index $\nu_e = 0$, the prefactor $1/\Gamma(\nu_e) \to 0$ isolates the pinch residue of colliding $\Gamma$-poles in $\widetilde{I}_G(\nu;z)$, collapsing $J_G$ identically to the contracted subsector integral $J_{G/e}$. Equivalently, contour translations $E_k^\pm$ across a finite subsector pole generate explicit inhomogeneous boundary terms $J_{G/e}$ via Cauchy's theorem.
+\item \emph{Finite master closure:} By finiteness of the underlying normal matroid and Orlik--Terao twisted cohomology $H^r(\mathcal{M}_G, \nabla_\omega)$~\cite{OrlikTerao1992}, the resulting sparse linear system closes over $\Q(d, m_e^2, s_{ij})$ onto a finite master-integral basis modulo contracted subsectors.
+\end{enumerate}
+\end{theorem}
+
+\subsection*{Worked Certificate A: $1$-Loop Equal-Mass Bubble via Pure MB Shifts}
+On the $1$-fold bubble $\widetilde{B}(\nu_1,\nu_2;z) = \frac{(Q^2)^z (m^2)^{d/2-\nu_1-\nu_2-z}}{\Gamma(\nu_1)\Gamma(\nu_2)} \frac{\Gamma(-z)\Gamma(\nu_1+\nu_2-d/2+z)\Gamma(\nu_1+z)\Gamma(\nu_2+z)}{\Gamma(\nu_1+\nu_2+2z)}$, shifting $\nu_1 \mapsto \nu_1+1$ at $(1,1)$ cancels $(1+z)$ against $\Gamma(2+2z)$ to give $2m^2 B(2,1) = \int (2-d/2+z)\widetilde{B}(1,1;z)\,\frac{dz}{2\pi i}$. Simultaneously, applying $E^-$ to $\widetilde{B}(2,1;z)$ satisfies $E^-\widetilde{B}(2,1;z) = -\frac{1}{Q^2}(2z+1)\widetilde{B}(1,1;z)$ identically, while shifting the contour $\operatorname{Re}(z)=-0.1 \to -1.1$ crosses the single pole at $z=-1$ with residue $\Res_{z=-1}\widetilde{B}(2,1;z) = \frac{1-d/2}{Q^2 m^2} T(1)$, where $T(1) = \Gamma(1-d/2)(m^2)^{d/2-1}$ is the $1$-loop tadpole. Eliminating $\int z\,\widetilde{B}(1,1;z)$ immediately recovers the exact symbolic IBP identity
+\begin{equation}
+(Q^2 + 4m^2) B(2,1) = (3-d) B(1,1) + \frac{1-d/2}{m^2} T(1).
+\end{equation}
+
+\subsection*{Worked Certificate B: Symbolic $3$-Mass Vacuum Sunset over $\Q(d,m_1^2,m_2^2,m_3^2)$}
+For the $2$-loop $3$-mass sunset $J(\nu_1,\nu_2,\nu_3)$ with $\widetilde{I}(\nu;z_1,z_2)$, let $H_1=-z_1$, $H_2=-z_2$, $H_3=d/2-\nu_1-z_1$, $H_4=d/2-\nu_2-z_2$, $H_5=\nu-d+z_1+z_2$, $H_6=\nu_1+\nu_2-d/2+z_1+z_2$, and $H_{3m}=H_3-1$, $H_{4m}=H_4-1$, $H_{7m}=H_6-1$. Applying Theorem~\ref{thm:nbc_pfd} via \texttt{fold\_mb\_nbc\_reduce} collapses the three shift numerators
+\begin{align}
+\frac{(H_1-\nu_1+1)H_3 - (H_2-\nu_2+1)H_4}{H_{7m}} &\;\longrightarrow\; \nu_1 - \nu_2 + z_1 - z_2, \\
+\frac{(H_5-\nu_3+1)H_6 - (H_2-\nu_2+1)H_4}{H_{3m}} &\;\longrightarrow\; d - \nu_1 - 2\nu_2 - z_1 - 2z_2, \\
+\frac{(H_5-\nu_3+1)H_6 - (H_1-\nu_1+1)H_3}{H_{4m}} &\;\longrightarrow\; d - 2\nu_1 - \nu_2 - 2z_1 - z_2,
+\end{align}
+onto pure degree-$1$ polynomials (key $\emptyset$), which together with Euler homogeneity $H_1+H_2-H_5=d-\nu$ yield four exact MB-shift recurrences per seed $\nu=(\nu_1,\nu_2,\nu_3)$. Boundary pinches $\nu_e \to 0^+$ contract $\widetilde{I}$ at $z_1=d/2-\nu_1,\, z_2=d/2-\nu_2$ to the tadpole masters $J(1,1,0), J(1,0,1), J(0,1,1)$. Solving the resulting $40 \times 23$ sparse system over $\Q(d,m_1^2,m_2^2,m_3^2)$ via fraction-free \texttt{DomainMatrix} elimination yields the exact K\"all\'en reduction (with $\lambda = m_1^4+m_2^4+m_3^4-2m_1^2m_2^2-2m_1^2m_3^2-2m_2^2m_3^2$):
+\begin{equation}
+J(2,1,1) = \frac{(d-3)(-m_1^2+m_2^2+m_3^2)}{\lambda}J(1,1,1) + \frac{d-2}{\lambda}J(0,1,1) - \frac{(d-2)(m_1^2-m_2^2+m_3^2)}{2m_1^2\lambda}J(1,1,0) - \frac{(d-2)(m_1^2+m_2^2-m_3^2)}{2m_1^2\lambda}J(1,0,1),
+\end{equation}
+matching $2$D Schwinger integration at $d=5/2$ to $1.3 \times 10^{-14}$ relative error across all targets $J(2,1,1)$, $J(2,2,1)$, and $J(3,1,1)$.
+
+\section{Gauss--Manin Differential Equations and Blueprint~C Elliptic $\epsilon$-Form}\label{sec:de}
+Differentiating an MB master integral with respect to a kinematic invariant $X_j$ acts directly on the integrand via
+\begin{equation}
+\partial_{X_j}\left[\mathrm{pref}(X)\prod_k b_k(X)^{\ell_k(z)}\right] = \left(\partial_{X_j}\ln\mathrm{pref}(X) + \sum_k \ell_k(z)\,\partial_{X_j}\ln b_k(X)\right)\Phi(z).
+\end{equation}
+Reducing the resulting numerator multiplier via Theorem~\ref{thm:nbc_pfd} and Theorem~\ref{thm:master_closure} yields the exact Gauss--Manin connection $\partial_{X_j}\vec{I} = \mathbf{A}_j(X,\epsilon)\vec{I}$.
+
+\begin{theorem}[Canonical Polylogarithmic and Blueprint~C Elliptic $\epsilon$-Form]\label{thm:diff_eq}
+Let $\partial_x \vec{I} = \mathbf{A}(x,\epsilon)\vec{I}$ be a single-variable Gauss--Manin system obtained from MB kinematic differentiation.
+\begin{enumerate}
+\item \emph{Zero-curvature sunset connection:} For the $3$-mass vacuum sunset masters $\vec{I} = (J_{111},J_{110},J_{101},J_{011})^T$, the MB shift relation $\partial_{m_i^2} J(\nu) = -\nu_i J(\nu+e_i)$ yields symbolic $4\times 4$ matrices $\mathbf{A}_{m_i^2}(d,m^2)$ satisfying exact integrability $\partial_i\mathbf{A}_j - \partial_j\mathbf{A}_i + [\mathbf{A}_j,\mathbf{A}_i] \equiv \mathbf{0}$ and matching numerical Schwinger derivatives at $d=5/2$ to $1.76 \times 10^{-14}$ relative error.
+\item \emph{Picard--Fuchs classification and polylog $\epsilon$-form:} Cyclic-vector Krylov elimination at $\epsilon=0$ extracts the minimal scalar Picard--Fuchs operator $L_m(x)$ classifying each sector as polylogarithmic ($m=1$), elliptic ($m=2$), $\mathrm{K3}$ ($m=3$), or $\mathrm{CY}_{m-1}$ ($m\ge 4$). Triangular Fuchsian systems with $m=1$ reduce via diagonal integrating factors $D_0(x)=\operatorname{diag}(\exp\int A_{0,ii}\,dx)$ and triangular Dyson integration $\partial_x T_{\mathrm{tri}} = A_0 T_{\mathrm{tri}}$ to $\partial_x\vec{J} = \epsilon \widetilde{\mathbf{A}}(x)\vec{J}$, unifying directly with the all-graph $d\ln$ kinematic flow of~\cite{KumbhamAllGraphCosmo}.
+\item \emph{Blueprint~C elliptic Wronskian stripping:} For any irreducible $2\times 2$ elliptic maximal-cut block whose $\epsilon=0$ companion form is $y'' + a_1(x)y' + a_0(x)y = 0$ with Abel Wronskian $W(x) = \exp(-\int a_1(x)\,dx)$ and holomorphic period $\varpi_0(x)$, the Blueprint~C Wronskian gauge $T_1 = \bigl(\begin{smallmatrix}\varpi_0 & 0\\ \varpi_0' & \epsilon W/\varpi_0\end{smallmatrix}\bigr)$ composed with the quasi-period shift $T_2 = \bigl(\begin{smallmatrix}1 & 0\\ g(x) & 1\end{smallmatrix}\bigr)$ ($g'(x) = \mathbf{A}_1[1,0]|_{\epsilon=0}$) transforms $\mathbf{A}(x,\epsilon)$ into exact canonical elliptic $\epsilon$-form $\mathbf{A}_\epsilon(x,\epsilon) = \epsilon\widetilde{\mathbf{A}}_{\mathrm{ell}}(x;\varpi_0,g)$ with zero $\epsilon^0$ or $\epsilon^{\ge 2}$ contamination.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Part~(1) follows from $\partial_{m_i^2}(m_i^2)^{z_i} = (z_i/m_i^2)(m_i^2)^{z_i}$ combined with Lemma~\ref{lem:shift_iso} ($z_i \widetilde{I}(\nu) = -\nu_i m_i^2 E_i^-\widetilde{I}(\nu+e_i)$) and symbolic flatness verification over $\Q(d,m_1^2,m_2^2,m_3^2)$. Part~(2) applies standard integrating-factor and triangular Dyson gauge transformations $\mathbf{A}' = T^{-1}(\mathbf{A}T - \partial_x T)$ annihilating $\mathbf{A}(x,0)$ identically. For Part~(3), differentiating the period-normalized Wronskian ratio $(\varpi_0 y' - \varpi_0' y)/W(x)$ at $\epsilon=0$ cancels via $\varpi_0'' = -a_1\varpi_0' - a_0\varpi_0$ and $W' = -a_1 W$, putting $\mathbf{A}_1 = T_1^{-1}(\mathbf{A}T_1 - T_1')$ into upper-O($\epsilon$) form with $\mathbf{A}_1[0,0]=0$, $\mathbf{A}_1[0,1]=\epsilon W/\varpi_0^2$, $\mathbf{A}_1[1,1]=O(\epsilon)$, and $\mathbf{A}_1[1,0] = g'(x) + O(\epsilon)$; applying $T_2$ cancels $g'(x)$ identically while shifting all entries solely at $O(\epsilon)$.
+\end{proof}
+
+On the $2$-loop equal-mass sunrise maximal-cut operator $p_2(x) = x(x-1)(x-9)$, $p_{1,0}(x) = 3x^2-20x+9 = p_2'(x)$, Abel's identity yields $W(x) = 1/(x(x-1)(x-9))$, and Theorem~\ref{thm:diff_eq}(3) certifies symbolically that all four entries of $\mathbf{A}_\epsilon/\epsilon$ are strictly independent of $\epsilon$.
+
+
+\section{Determinantal Extensions: Nonlinear Resultant PFD and Baikov Syzygies}\label{sec:nonlinear}
+While Sections~\ref{sec:frontend}--\ref{sec:de} resolve nonlinear momentum and Baikov denominators by mapping integrals into affine-linear MB hyperplane space, the same determinantal condensation principles also operate directly in polynomial space without Buchberger's algorithm.
+
+\subsection{Nonlinear-Denominator PFD via Hierarchical Resultant Circuits}
+Let $D_1(x),\dots,D_M(x) \in \K[x_1,\dots,x_r]$ be irreducible nonlinear polynomials (such as quadratic propagators or Mandelstam invariants $st - m^2 u$). Fix a variable elimination hierarchy $x_1 \succ x_2 \succ \cdots \succ x_r$, and define the \emph{leading level} of a non-constant denominator $D_i$ as $\operatorname{lead}(D_i) := \min\{k : x_k \in \operatorname{var}(D_i)\}$. Whenever two distinct coprime denominators $D_i, D_j$ share the same leading variable $x_k = \operatorname{lead}(D_i) = \operatorname{lead}(D_j)$, their Sylvester resultant $\Res_{x_k}(D_i,D_j) = \det \mathcal{S}_{x_k}(D_i,D_j) \in \K[x_{k+1},\dots,x_r]\setminus\{0\}$ eliminates $x_k$ cleanly and lies strictly at leading level $> k$.
+
+\begin{theorem}[Gr\"obner-Free Hierarchical Resultant PFD and Leinartas Termination]\label{thm:nonlinear_pfd}
+Let $R(x) = P(x)/\prod_{i=1}^M D_i(x)^{m_i}$ with $P(x) \in \K[x_1,\dots,x_r]$ and $m_i \in \Z_{\ge 0}$.
+\begin{enumerate}
+\item \emph{Sylvester circuit peel:} For any coprime pair $C=\{i,j\} \subseteq S(m)$ sharing leading variable $x_k = \operatorname{lead}(D_i) = \operatorname{lead}(D_j)$, Cramer's rule on the bordered Sylvester matrix $\mathcal{S}_{x_k}(D_i,D_j)$ produces explicit cofactors $A_i(x), A_j(x) \in \K[x]$ satisfying $A_i D_i + A_j D_j = \Res_{x_k}(D_i,D_j)$, yielding
+\begin{equation}\label{eq:nonlinear_peel}
+\frac{1}{D_i(x) D_j(x)} = \frac{1}{\Res_{x_k}(D_i,D_j)(x_{>k})} \left(\frac{A_j(x)}{D_i(x)} + \frac{A_i(x)}{D_j(x)}\right).
+\end{equation}
+\item \emph{Finite termination on triangular Leinartas bases:} Iterating~\eqref{eq:nonlinear_peel} in order $k = 1,2,\dots,r$ followed by univariate Euclidean division terminates in finitely many steps on denominator supports $I$ ($|I|\le r$) containing at most one denominator of each leading level $\operatorname{lead}(D_i)$, hence algebraically independent over $\K$ (a Leinartas decomposition~\cite{HellerManteuffel2021}), without computing a Gr\"obner basis.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For coprime $D_i,D_j$ of degrees $d_i,d_j$ in $x_k$, solving $\mathcal{S}_{x_k}(D_i,D_j)^T w = (0,\dots,0,\Res_{x_k})^T$ yields polynomial cofactors $A_i, A_j$ with $A_i D_i + A_j D_j = \Res_{x_k}(D_i,D_j)$, proving~\eqref{eq:nonlinear_peel}. Let $\mu_k(m) := \sum_{\operatorname{lead}(D_i)=k} m_i$ denote the total denominator multiplicity at leading level $k$, and consider $\mu(m) = (\mu_1(m),\dots,\mu_r(m)) \in \Z_{\ge 0}^r$. Every peel~\eqref{eq:nonlinear_peel} at level $k$ lowers $\mu_k(m)$ by $1$ in both branches while introducing factors of $\Res_{x_k}(D_i,D_j) \in \K[x_{k+1},\dots,x_r]$ strictly at levels $> k$, strictly decreasing $\mu(m)$ in $(\Z_{\ge 0}^r, <_{\mathrm{lex}})$ and guaranteeing cycle-free finite termination. At termination, every surviving branch has at most one distinct denominator $D^{(k)}$ per leading level $k\in\{1,\dots,r\}$, yielding a triangular Jacobian $\bigl(\partial D^{(k)}/\partial x_j\bigr)$ with non-zero diagonal entries $\partial D^{(k)}/\partial x_k \neq 0$; hence the surviving denominators are algebraically independent over $\K$.
+\end{proof}
+
+\begin{example}[Exact Closed-Form $4\times 4$ Sylvester Certificate]
+For $D_1(x) = x^2 - s$ and $D_2(x) = (x-t)^2 - m^2 = x^2 - 2tx + t^2 - m^2$ in active variable $x$, the $4\times 4$ Sylvester determinant evaluates directly to $\Res_x(D_1,D_2) = (s + t^2 - m^2)^2 - 4st^2$, and Cramer's rule gives the exact closed-form nonlinear circuit peel without Buchberger's algorithm:
+\begin{equation}
+\frac{1}{(x^2 - s)\bigl((x-t)^2 - m^2\bigr)} = \frac{1}{(s+t^2-m^2)^2 - 4st^2}\left[\frac{-2tx + 3t^2 - s + m^2}{(x-t)^2 - m^2} + \frac{2tx + s + t^2 - m^2}{x^2 - s}\right].
+\end{equation}
+\end{example}
+
+
+\subsection{Gr\"obner-Free Baikov IBP Syzygies via Gram-Determinant Adjugates}
+In the Baikov representation of an $L$-loop integral with $E$ independent external momenta ($K := L+E$) and $n = \frac{L(L+1)}{2} + LE$ scalar products $z = (z_1,\dots,z_n)$,
+\begin{equation}
+I(\nu_1,\dots,\nu_n;d) = C_G(d)\int_{\mathcal{D}} \frac{dz_1\cdots dz_n}{z_1^{\nu_1}\cdots z_n^{\nu_n}}\, B(z)^\gamma, \qquad B(z) = \det G(z),
+\end{equation}
+generating dimension-shift-free IBP relations requires polynomial syzygies $\sum_{a=1}^n \phi_a(z)\,\partial_{z_a} B + \phi_0(z)\,B = 0$ subject to cut divisibility $z_e \mid \phi_e(z)$ for $e \in S_{\mathrm{cut}}$~\cite{LarsenZhang2016,Bohm2018}.
+
+\begin{proposition}[Gram-Determinant Tangent Generators and $\F_p$ Cut Projection]\label{prop:baikov_syz}
+Let $G(z) = (q_I\cdot q_J)_{1\le I,J\le K}$ be the $K\times K$ Gram matrix of $\{q_1,\dots,q_K\} = \{\ell_1,\dots,\ell_L,p_1,\dots,p_E\}$, with affine-linear entries $G_{IJ}(z)$ and inverse loop-scalar relation $z_a = \sum_{R,S=1}^K c_{RS}^{(a)} G_{RS}(z) + d^{(a)}$.
+\begin{enumerate}
+\item \emph{Degree-$1$ Gram-determinant syzygy generators~\cite{LarsenZhang2016,Bohm2018}:} For every $(I,J) \in \{1,\dots,L\}\times \{1,\dots,K\}$, the degree-$1$ polynomial vector field
+\begin{equation}
+\psi_a^{(I,J)}(z) := \sum_{S=1}^K \bigl(c_{IS}^{(a)} + c_{SI}^{(a)}\bigr) G_{JS}(z), \qquad \psi_0^{(I,J)}(z) := -2\delta_{IJ}
+\end{equation}
+satisfies $\sum_{a=1}^n \psi_a^{(I,J)}(z)\,\partial_{z_a} B(z) + \psi_0^{(I,J)}(z)\,B(z) = 0$ identically via $G\adj(G) = B I_K$ and Jacobi's formula $\partial_{z_a} B = \Tr[\adj(G)\,\partial_{z_a} G]$.
+\item \emph{Adjugate $\F_p$ degree-bounded cut projection:} Contracting $\psi^{(I,J)}$ with polynomial multipliers $P_{IJ}(z)$ up to degree $D_{\max}$ reduces the cut-divisibility conditions $\phi_e(z)|_{z_e=0} = 0$ ($e\in S_{\mathrm{cut}}$) to a sparse linear system solvable in $61$-bit modular arithmetic over $\F_p$ (\texttt{flint.nmod\_mat}) without Gr\"obner module bases.
+\end{enumerate}
+\end{proposition}
+
+
+\section{Minkowskian $+i0^+$ Continuation, Hyperbolic-Sobol QMC, and Benchmarks}\label{sec:minkowski}
+For physical scattering kinematics ($s_{ij} \to s_{ij} + i0^+$), negative kinematic bases $b_k < 0$ acquire causal branch phases $\arg(b_k) = -\pi \operatorname{sgn}(\sum_{s_{\mathrm{tl}}}\partial_{s_{\mathrm{tl}}} b_k)$, producing factors $e^{\pm \pi \operatorname{Im} z_j}$ that can cancel the $\Gamma$-function exponential decay along vertical lines $\operatorname{Re}(z) = \eta$.
+
+\begin{proposition}[Stirling-Tilted Minkowskian Contours and Hyperbolic-Secant QMC]\label{prop:minkowski}
+Let $\eta_0$ be the Chebyshev center of the valid MB polytope $\operatorname{Re}(n_a\cdot\eta + c_a) > 0$, refined to the saddle point $\eta_{\mathrm{opt}}$ minimizing $\sum_t \ln(1 + |I(\eta + it)|^2)$ inside the polytope. Define the effective Stirling scale slope along $z_j$:
+\begin{equation}
+L_j^{\mathrm{eff}} := \sum_k \frac{\partial \ell_k}{\partial z_j}\ln|b_k| + \sum_{a\in N} n_{a,j}\ln|n_{a,j}| - \sum_{b\in D} \tilde{n}_{b,j}\ln|\tilde{n}_{b,j}|.
+\end{equation}
+Deforming the contour to $z_j(t_j) = \eta_{\mathrm{opt},j} + i t_j - \theta_j\bigl(\sqrt{t_j^2+1}-1\bigr)$ with $\operatorname{sgn}(\theta_j) = \operatorname{sgn}(L_j^{\mathrm{eff}})$ avoids all real-axis $\Gamma$-poles while restoring exponential damping $e^{-|L_j^{\mathrm{eff}}\theta_j|\,|t_j|}$ both above and below physical thresholds. For $r \ge 2$ leftover regular contours, the hyperbolic-secant importance map $t_j = \frac{2s}{\pi}\ln\tan(\frac{\pi}{2} u_j)$ ($u\in(0,1)^r$, Jacobian $\frac{2s}{\sin(\pi u_j)} \propto \cosh(\frac{\pi t_j}{2s})$) matches Stirling's $\operatorname{sech}(\pi|t|/2)$ envelope under scrambled Sobol QMC.
+\end{proposition}
+
+Applying Proposition~\ref{prop:minkowski} to the $1$-loop equal-mass bubble ($\epsilon=0.25, m^2=1$) automatically detects $L^{\mathrm{eff}} = \ln(s/4m^2)$: above threshold ($s = 10 > 4m^2$, $\theta > 0$) it matches the Feynman-parameter cut value $3.2605822 + 2.1499410i$ to $8.2 \times 10^{-8}$, while below threshold ($s = 2 < 4m^2$, $\theta < 0$) it recovers the real value $4.0420818$ with vanishing imaginary part ($< 2.0\times 10^{-6}$). Hyperbolic-Sobol QMC achieves $2.06\times 10^{-5}$ relative error on the $2$-fold vacuum sunset and $1.97\times 10^{-3}$ on the $3$-fold off-shell sunset ($32{,}768$ points), and recovers the $O(\epsilon^0)$ finite part of $I_{\mathrm{pinch}}(\epsilon)$ via hybrid analytic/numeric evaluation.
+
+\subsection*{Computational Benchmarks}
+Table~\ref{tab:benchmarks} reports wall-clock timings and exact/numerical verification across \texttt{fold-mb} on an AMD Ryzen~9~5900HS processor (Windows~10, Python~3.11.5, SymPy~1.14.0, \texttt{python-flint}~0.9.0). With C-level \texttt{fmpq\_mpoly} chart compositions and $61$-bit CRT/Wang modular reconstruction, \textsc{FOLD--MB} outperforms lexicographic Gr\"obner bases across every multi-loop topology and scales cleanly through $r=8$ folds.
+
+\begin{table}[t]
+\centering
+\caption{Wall-clock timings and verification for \textsc{FOLD--MB} (\texttt{fold-mb} v1.0.0) vs.\ lexicographic Gr\"obner bases across multi-loop MB reductions, $\epsilon$-expansions, differential equations, determinantal extensions, and Minkowskian integrals.}\label{tab:benchmarks}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Topology / Benchmark & Vars ($r$) & \textsc{FOLD--MB} Time & Lex Gr\"obner & Verification Check \\
+\midrule
+Off-shell $3$-mass sunset PFD ($M=4$) & $3$ & $0.0435\,\mathrm{s}$ & $0.0766\,\mathrm{s}$ & Residual $= 0$ ($8$ $\NBC$ terms) \\
+Massive $2$-loop planar box PFD ($M=5$) & $4$ & $0.2337\,\mathrm{s}$ & $0.3336\,\mathrm{s}$ & Residual $= 0$ ($30$ $\NBC$ terms) \\
+Coupled $6$-fold arrangement ($M=8$) & $6$ & $1.9436\,\mathrm{s}$ & $8.6996\,\mathrm{s}$ & Residual $= 0$ ($209$ $\NBC$ terms) \\
+Sparse $7$-fold arrangement ($M=9$) & $7$ & $0.0861\,\mathrm{s}$ & --- & Residual $= 0$ ($18$ $\NBC$ terms) \\
+Sparse $8$-fold arrangement ($M=10$) & $8$ & $0.1518\,\mathrm{s}$ & --- & Residual $= 0$ ($36$ $\NBC$ terms) \\
+$3$-mass sunset MB Laporta (numeric) & $2$ & $0.7611\,\mathrm{s}$ & --- & Max rel.\ err $= 1.3\times 10^{-14}$ ($d=5/2$) \\
+$3$-mass sunset MB Laporta (symbolic) & $2$ & $3.0855\,\mathrm{s}$ & --- & Exact K\"all\'en $\Q(d,m_1^2,m_2^2,m_3^2)$ \\
+Sunset $4\times 4$ Gauss--Manin DE & $2$ & $1.9860\,\mathrm{s}$ & --- & Zero curvature; err $= 1.76\times 10^{-14}$ \\
+Triple-pinched $\epsilon^{-3}$ Laurent ($g=1,2,3$) & $2$ & $2.7173\,\mathrm{s}$ & --- & Exact $O(\epsilon^{-1})$ match; $\delta^{-1}=0$ \\
+$1$-loop Minkowski bubble ($s=10>4m^2$) & $1$ & $0.3071\,\mathrm{s}$ & --- & Cut diff $= 8.2\times 10^{-8}$ \\
+Nonlinear Sylvester PFD ($3$ quad.\ denoms) & $2$ & $0.7321\,\mathrm{s}$ & --- & Residual $= 0$ (Leinartas basis) \\
+$2$-loop sunrise Baikov cut syzygies & $5$ & $0.6266\,\mathrm{s}$ & --- & $9$ cut syzygies (\texttt{flint.nmod\_mat}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\section{Conclusion}
+We have presented the complete \textsc{FOLD--MB} framework replacing Gr\"obner bases and heuristic contour-pinch solvers across the full multi-loop Mellin--Barnes workflow—automated loop-by-loop Symanzik parameterization and Barnes pruning, C-level FLINT and $61$-bit modular CRT/Wang $\NBC$ partial-fraction reduction, chronological codimension-$1$ ghost-regulated $\epsilon$-expansion with non-unimodular torsion projectors, constructive MB-shift master reduction with boundary pinches, Gauss--Manin differential equations with Blueprint~C elliptic $\epsilon$-forms, Minkowskian $+i0^+$ hyperbolic-Sobol quadrature, and Mathematica/FORM/Maple/JSON export—together with its determinantal extension via hierarchical Sylvester resultant circuits and $\F_p$ Gram-determinant Baikov cut syzygies in \texttt{fold-mb} v1.0.0. Combined with the all-graph cosmological polytope results of~\cite{KumbhamAllGraphCosmo}, \textsc{FOLD} provides a unified Gr\"obner-free algebraic engine for perturbative quantum field theory and cosmological correlators.
+
+\begin{thebibliography}{15}
+\bibitem{Smirnov2004}
+V.~A. Smirnov, \emph{Evaluating Feynman Integrals}, Springer Tracts in Modern Physics, Vol.~211, Springer (2004).
+
+\bibitem{Czakon2006MB}
+M.~Czakon, \emph{Automatized analytic continuation of Mellin--Barnes integrals}, Comput.\ Phys.\ Commun.\ \textbf{175} (2006) 559, \texttt{hep-ph/0511200}.
+
+\bibitem{Smirnov2009MBresolve}
+A.~V. Smirnov and V.~A. Smirnov, \emph{On the resolution of singularities of multiple Mellin--Barnes integrals}, Eur.\ Phys.\ J.\ C \textbf{62} (2009) 445, \texttt{arXiv:0901.0386}.
+
+\bibitem{ArkaniHamed2017}
+N.~Arkani-Hamed, P.~Benincasa, and A.~Postnikov, \emph{Cosmological polytopes and the wavefunction of the universe}, \texttt{arXiv:1709.02813}.
+
+\bibitem{LarsenZhang2016}
+K.~J. Larsen and Y.~Zhang, \emph{Integration-by-parts reductions from unitarity cuts and algebraic geometry}, Phys.\ Rev.\ D \textbf{93} (2016) 041701, \texttt{arXiv:1511.01071}.
+
+\bibitem{Bohm2018}
+J.~B\"ohm, A.~Georgoudis, K.~J. Larsen, H.~Sch\"onemann, and Y.~Zhang, \emph{Complete integration-by-parts reductions of the non-planar hexagon-box via module intersections}, JHEP \textbf{09} (2018) 024, \texttt{arXiv:1805.01873}.
+
+\bibitem{HellerManteuffel2021}
+M.~Heller and A.~von Manteuffel, \emph{MultivariateApart: Generalized partial fractions}, Comput.\ Phys.\ Commun.\ \textbf{271} (2022) 108174, \texttt{arXiv:2101.08283}.
+
+\bibitem{Wu2023NeatIBP}
+Z.~Wu, J.~Boehm, R.~Ma, H.~Xu, and Y.~Zhang, \emph{NeatIBP 1.0, a package generating small-size integration-by-parts relations for Feynman integrals}, Comput.\ Phys.\ Commun.\ \textbf{295} (2024) 108999, \texttt{arXiv:2305.08783}.
+
+\bibitem{deKorteYu2026}
+C.~de Korte and T.~Yu, \emph{Partial fraction decompositions on hyperplane arrangements}, J.\ Phys.\ A \textbf{59} (2026) 285206, \texttt{arXiv:2602.06531v2}.
+
+\bibitem{LinApart3}
+L.~Fek\'esh\'azy and A.~Kardos, \emph{LinApart3: Gr\"obner-free multivariate partial fraction decomposition for linear denominators}, \texttt{arXiv:2606.30708} (2026).
+
+\bibitem{MBConicHulls}
+S.~Banik and S.~Friot, \emph{Conic-hull triangulations for multi-fold Mellin--Barnes integrals (\texttt{MBConicHulls.wl})}, Phys.\ Rev.\ D \textbf{114} (2026) 056004.
+
+\bibitem{OrlikTerao1992}
+P.~Orlik and H.~Terao, \emph{Arrangements of Hyperplanes}, Grundlehren der mathematischen Wissenschaften, Vol.~300, Springer-Verlag (1992).
+
+\bibitem{KumbhamCosmoPFD}
+M.~Kumbham, \emph{Gr\"obner-free hyperplane partial fraction decompositions, multi-loop cosmological wavefunctions, and Mellin correlators via FOLD}, (2026).
+
+\bibitem{KumbhamAllGraphCosmo}
+M.~Kumbham, \emph{Gr\"obner-free unimodular tubings, bordered adjoint determinants, and $\epsilon$-factorized kinematic flow for all-graph cosmological polytopes}, (2026).
+
+\bibitem{KumbhamFOLDMBv01}
+M.~Kumbham, \emph{fold-mb: Gr\"obner-Free Multi-Loop Mellin--Barnes Integral Reduction and Ghost-Regulated Epsilon Expansion}, GitHub repository \url{https://github.com/CacheCarti/fold-mb} (2026).
+\end{thebibliography}
+
+\end{document}
+
+

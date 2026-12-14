@@ -34,8 +34,30 @@ from .diff_eq import (
     polylog_canonical_eps_form,
     verify_connection_flatness,
 )
+from .minkowski import (
+    apply_feynman_i0_prescription,
+    evaluate_mb_laurent_with_numerics,
+    find_valid_mb_contour,
+    integrate_mb_numerical,
+    optimize_mb_contour,
+)
+from .nonlinear import (
+    baikov_tangent_vectors,
+    fold_nonlinear_resultant_pfd,
+    generate_baikov_cut_syzygies,
+    gram_matrix_from_scalar_products,
+    sylvester_circuit_peel,
+)
+from .exporters import (
+    export_diff_eq,
+    export_laurent_series,
+    export_nbc_pfd,
+)
+
+__version__ = "1.0.0"
 
 __all__ = [
+    "__version__",
     "HyperplaneArrangement",
     "fold_mb_nbc_reduce",
     "crt_pair",
@@ -63,6 +85,19 @@ __all__ = [
     "extract_sector_picard_fuchs",
     "polylog_canonical_eps_form",
     "blueprint_c_elliptic_eps_form",
+    "apply_feynman_i0_prescription",
+    "find_valid_mb_contour",
+    "optimize_mb_contour",
+    "integrate_mb_numerical",
+    "evaluate_mb_laurent_with_numerics",
+    "sylvester_circuit_peel",
+    "fold_nonlinear_resultant_pfd",
+    "gram_matrix_from_scalar_products",
+    "baikov_tangent_vectors",
+    "generate_baikov_cut_syzygies",
+    "export_nbc_pfd",
+    "export_laurent_series",
+    "export_diff_eq",
 ]
 
 

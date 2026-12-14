@@ -689,3 +689,266 @@ def test_mb_kinematic_derivative_nbc():
   z1 = mb["vars_z"][0]
   assert sp.simplify(deriv["num_multiplier"] - z1 / Q2) == 0
 
+
+
+def test_minkowski_bubble_above_and_below_threshold():
+  """Verify Minkowski +i0+ phase tracking and tilted contour above & below threshold."""
+  import numpy as np
+  from scipy import integrate
+  from fold_mb.feynman_to_mb import loop_by_loop_feynman_to_mb
+  from fold_mb.minkowski import integrate_mb_numerical
+
+  k1, p, s, m2, eps = sp.symbols("k1 p s m2 eps")
+  d = 4 - 2 * eps
+  mb_bub = loop_by_loop_feynman_to_mb(
+      (k1,), [(k1, m2, 1), (k1 + p, m2, 1)], d, kin_subs={p**2: s}, signature="minkowski"
+  )
+
+  # Above 2-particle threshold: s = 10 > 4*m^2 = 4 (nonzero imaginary cut)
+  val_above, _, _ = integrate_mb_numerical(
+      mb_bub["gamma_num"],
+      mb_bub["gamma_den"],
+      mb_bub["kin_factors"],
+      mb_bub["vars_z"],
+      {eps: 0.25, s: 10.0, m2: 1.0},
+      prefactor=mb_bub["prefactor"],
+      timelike_vars=(s,),
+  )
+  p1 = 0.5 * (1.0 - np.sqrt(1.0 - 4.0 / 10.0))
+  p2 = 0.5 * (1.0 + np.sqrt(1.0 - 4.0 / 10.0))
+  f_re = integrate.quad(
+      lambda x: (float(sp.gamma(0.25)) * (complex(1.0 - x * (1 - x) * (10.0 + 1j * 1e-12)) ** (-0.25))).real,
+      0.0, 1.0, points=[p1, p2],
+  )[0]
+  f_im = integrate.quad(
+      lambda x: (float(sp.gamma(0.25)) * (complex(1.0 - x * (1 - x) * (10.0 + 1j * 1e-12)) ** (-0.25))).imag,
+      0.0, 1.0, points=[p1, p2],
+  )[0]
+  assert abs(val_above - complex(f_re, f_im)) < 1e-5
+
+  # Below threshold: s = 2 < 4*m^2 = 4 (imaginary part must vanish)
+  val_below, _, _ = integrate_mb_numerical(
+      mb_bub["gamma_num"],
+      mb_bub["gamma_den"],
+      mb_bub["kin_factors"],
+      mb_bub["vars_z"],
+      {eps: 0.25, s: 2.0, m2: 1.0},
+      prefactor=mb_bub["prefactor"],
+      timelike_vars=(s,),
+  )
+  f_below = integrate.quad(
+      lambda x: float(sp.gamma(0.25)) * ((1.0 - x * (1 - x) * 2.0) ** (-0.25)),
+      0.0, 1.0,
+  )[0]
+  assert abs(val_below.imag) < 1e-4
+  assert abs(val_below.real - f_below) < 1e-4
+
+
+def test_multifold_sobol_qmc_sunset_and_finite_part():
+  """Verify variance-reduced Sobol QMC on 2-fold & 3-fold sunsets + triple-pinch O(eps^0)."""
+  from scipy import integrate
+  from fold_mb.feynman_to_mb import loop_by_loop_feynman_to_mb
+  from fold_mb.minkowski import evaluate_mb_laurent_with_numerics, integrate_mb_numerical
+
+  k1, k2, p, p2, m1, m2, m3, d_sym, nu1, nu2, nu3 = sp.symbols(
+      "k1 k2 p p2 m1 m2 m3 d nu1 nu2 nu3"
+  )
+
+  # 2-fold vacuum sunset via Chebyshev + saddle-point contour + Hyperbolic-Sobol QMC
+  mb_vac = loop_by_loop_feynman_to_mb(
+      (k1, k2), [(k1, m1, nu1), (k2, m2, nu2), (k1 + k2, m3, nu3)], d_sym
+  )
+  subs_vac = {d_sym: 2.5, m1: 1.3, m2: 2.7, m3: 4.1, nu1: 1, nu2: 1, nu3: 1}
+  val_vac, _, _ = integrate_mb_numerical(
+      mb_vac["gamma_num"],
+      mb_vac["gamma_den"],
+      mb_vac["kin_factors"],
+      mb_vac["vars_z"],
+      subs_vac,
+      prefactor=mb_vac["prefactor"],
+      n_qmc=32768,
+  )
+  assert abs(val_vac.real - 4.1086468) / 4.1086468 < 5e-3
+
+  # 3-fold off-shell sunset at p2 = 2.0
+  mb_off = loop_by_loop_feynman_to_mb(
+      (k1, k2),
+      [(k1, m1, nu1), (k2, m2, nu2), (k1 + k2 + p, m3, nu3)],
+      d_sym,
+      kin_subs={p**2: p2},
+      signature="euclidean",
+  )
+  subs_off = {d_sym: 2.5, m1: 1.3, m2: 2.7, m3: 4.1, p2: 2.0, nu1: 1, nu2: 1, nu3: 1}
+  val_off, _, _ = integrate_mb_numerical(
+      mb_off["gamma_num"],
+      mb_off["gamma_den"],
+      mb_off["kin_factors"],
+      mb_off["vars_z"],
+      subs_off,
+      prefactor=mb_off["prefactor"],
+      n_qmc=32768,
+  )
+  pref_off = float(sp.gamma(0.5))
+  exact_off = pref_off * integrate.dblquad(
+      lambda x2, x1: (
+          (x1 * x2 + x2 * (1 - x1 - x2) + (1 - x1 - x2) * x1) ** (-1.25)
+      )
+      * (
+          (
+              x1 * 1.3
+              + x2 * 2.7
+              + (1 - x1 - x2) * 4.1
+              + (x1 * x2 * (1 - x1 - x2) / (x1 * x2 + x2 * (1 - x1 - x2) + (1 - x1 - x2) * x1))
+              * 2.0
+          )
+          ** (-0.5)
+      ),
+      0.0,
+      1.0,
+      0.0,
+      lambda x1: 1.0 - x1,
+      epsabs=1e-11,
+      epsrel=1e-11,
+  )[0]
+  assert abs(val_off.real - exact_off) / exact_off < 1e-2
+
+  # Combined analytic Laurent + numerical multi-fold leftover on triple-pinch up to O(eps^0)
+  z1, z2, eps = sp.symbols("z1 z2 eps")
+  gamma_num = [-z1, -z2, eps + z1, eps + z2, 1 - 2 * eps - z1 - z2, eps + z1 + z2]
+  laurent_dict, _, _, _ = evaluate_mb_laurent_with_numerics(
+      gamma_num, [], [], (z1, z2), eps, {}, (-0.125, -0.125), (-0.125, -0.125), 1.0 / 3.0,
+      max_pole_shift=0, order_eps=1, n_qmc=32768
+  )
+  exact_closed = (sp.gamma(eps) ** 3) * sp.gamma(1 - eps) / sp.gamma(1 + eps)
+  exact_ser = sp.expand(sp.series(exact_closed, eps, 0, 1).removeO())
+  exact_c0 = complex(sp.N(exact_ser.coeff(eps, 0)))
+  assert abs(laurent_dict[0] - exact_c0) / abs(exact_c0) < 1e-2
+
+
+def test_1loop_bubble_mb_shift_and_boundary_pinch():
+  """Verify the 1-loop bubble MB-shift + z=-1 boundary-pinch IBP proof from Section 5."""
+  from scipy import integrate
+
+  Q2_v, m2_v, d_v = 3.0, 1.7, 2.5
+
+  def B_feyn(n1, n2):
+    if n2 == 0:
+      return float(sp.gamma(n1 - d_v / 2) / sp.gamma(n1)) * (m2_v ** (d_v / 2 - n1))
+    pref = float(sp.gamma(n1 + n2 - d_v / 2) / (sp.gamma(n1) * sp.gamma(n2)))
+    v, _ = integrate.quad(
+        lambda x: (x ** (n1 - 1)) * ((1 - x) ** (n2 - 1)) * ((x * (1 - x) * Q2_v + m2_v) ** (d_v / 2 - n1 - n2)),
+        0.0,
+        1.0,
+    )
+    return pref * v
+
+  lhs = (Q2_v + 4.0 * m2_v) * B_feyn(2, 1)
+  rhs = (3.0 - d_v) * B_feyn(1, 1) + ((1.0 - d_v / 2.0) / m2_v) * B_feyn(1, 0)
+  assert abs(lhs - rhs) < 1e-14
+
+
+def test_nonlinear_sylvester_resultant_pfd():
+  """Verify Sylvester Cramer circuit peel and hierarchical Leinartas PFD."""
+  from fold_mb.nonlinear import fold_nonlinear_resultant_pfd, sylvester_circuit_peel
+
+  x, y, s, t, m2 = sp.symbols("x y s t m2")
+  d1 = x**2 - s
+  d2 = (x - t) ** 2 - m2
+  a1, a2, res = sylvester_circuit_peel(d1, d2, x)
+  expected_res = (s + t**2 - m2) ** 2 - 4 * s * t**2
+  assert sp.expand(res - expected_res) == 0
+  assert sp.expand(a1 * d1 + a2 * d2 - res) == 0
+
+  # 2-variable 3-denominator nonlinear PFD: 1 / ((x^2 - y) * ((x-1)^2 - 2) * (y^2 - 3))
+  d_a = x**2 - y
+  d_b = (x - 1) ** 2 - 2
+  d_c = y**2 - 3
+  terms, dlist = fold_nonlinear_resultant_pfd(x**3 + y, [d_a, d_b, d_c], (x, y))
+  reconstructed = sp.Integer(0)
+  for key, num in terms.items():
+    den = sp.Integer(1)
+    for idx, p in key:
+      den *= dlist[idx] ** p
+    reconstructed += num / den
+  orig = (x**3 + y) / (d_a * d_b * d_c)
+  assert sp.simplify(reconstructed - orig) == 0
+
+
+def test_baikov_gram_syzygies_and_fp_cut_projection():
+  """Verify Gram-determinant tangent vectors and F_p cut-divisibility syzygies."""
+  from fold_mb.nonlinear import (
+      baikov_tangent_vectors,
+      generate_baikov_cut_syzygies,
+      gram_matrix_from_scalar_products,
+  )
+
+  # 1-loop bubble in Baikov variables: z1 = l^2 - m^2, z2 = (l+p)^2 - m^2, p^2 = s
+  z1, z2, s, m2 = sp.symbols("z1 z2 s m2")
+  l2 = z1 + m2
+  lp = sp.Rational(1, 2) * (z2 - z1 - s)
+  g_bub = gram_matrix_from_scalar_products(
+      1, 1, (z1, z2), {(0, 0): l2, (0, 1): lp, (1, 1): s}
+  )
+  gens_bub = baikov_tangent_vectors(g_bub, (z1, z2), n_loops=1, verify=True)
+  assert len(gens_bub) == 2
+
+  cut_res_bub = generate_baikov_cut_syzygies(
+      g_bub, (z1, z2), n_loops=1, cut_indices=(0, 1), max_deg=2,
+      param_subs={s: sp.Rational(5, 1), m2: sp.Rational(1, 1)},
+  )
+  assert cut_res_bub["n_syzygies"] >= 1
+
+  # 2-loop sunrise Baikov (L=2, E=1, n=3 scalar products: z1, z2, z3)
+  z3 = sp.symbols("z3")
+  # Propagators: l1^2 = z1+m2, l2^2 = z2+m2, (l1+l2+p)^2 = z3+m2 -> l1.l2, l1.p, l2.p
+  # Actually for L=2, E=1 we have 3 propagators + 2 ISPs = 5 scalar products:
+  # z1=l1^2, z2=l2^2, z3=(l1+l2+p)^2, z4=l1.p, z5=l2.p
+  z4, z5 = sp.symbols("z4 z5")
+  l1_sq = z1
+  l2_sq = z2
+  l1_p = z4
+  l2_p = z5
+  l1_l2 = sp.Rational(1, 2) * (z3 - z1 - z2 - s - 2 * z4 - 2 * z5)
+  g_sun = gram_matrix_from_scalar_products(
+      2,
+      1,
+      (z1, z2, z3, z4, z5),
+      {(0, 0): l1_sq, (0, 1): l1_l2, (0, 2): l1_p, (1, 1): l2_sq, (1, 2): l2_p, (2, 2): s},
+  )
+  gens_sun = baikov_tangent_vectors(g_sun, (z1, z2, z3, z4, z5), n_loops=2, verify=True)
+  assert len(gens_sun) == 6
+  cut_res_sun = generate_baikov_cut_syzygies(
+      g_sun,
+      (z1, z2, z3, z4, z5),
+      n_loops=2,
+      cut_indices=(0, 1, 2),
+      max_deg=1,
+      param_subs={s: sp.Rational(7, 1)},
+  )
+  assert cut_res_sun["n_syzygies"] >= 1
+
+
+def test_exporters_mathematica_form_maple_json():
+  """Verify Mathematica, FORM, Maple, and JSON exporters on NBC, Laurent, and DE outputs."""
+  import json
+  from fold_mb.diff_eq import build_sunset_diff_eq
+  from fold_mb.exporters import export_diff_eq, export_laurent_series, export_nbc_pfd
+  from fold_mb.nbc_pfd import fold_mb_nbc_reduce
+
+  z1, z2, eps = sp.symbols("z1 z2 eps")
+  nbc, _, _, _ = fold_mb_nbc_reduce(z1 + 1, [("H1", -z1), ("H2", -z2), ("H3", 1 + z1 + z2)], (z1, z2))
+  assert "H" in export_nbc_pfd(nbc, fmt="mathematica")
+  assert "Local FOLDNBC" in export_nbc_pfd(nbc, fmt="form")
+  assert len(json.loads(export_nbc_pfd(nbc, fmt="json"))) == len(nbc)
+
+  ser = 1 / eps**2 + sp.Rational(1, 2) / eps + 3
+  assert "eps" in export_laurent_series(ser, eps, fmt="mathematica")
+  assert "Local FOLDLaurent" in export_laurent_series(ser, eps, fmt="form")
+  assert json.loads(export_laurent_series(ser, eps, fmt="json"))["coefficients"]["-2"] == "1"
+
+  a_dict, masters, _, _ = build_sunset_diff_eq(symbolic=True)
+  assert "masters =" in export_diff_eq(a_dict, masters, fmt="mathematica")
+  assert "masters :=" in export_diff_eq(a_dict, masters, fmt="maple")
+  assert "connections" in json.loads(export_diff_eq(a_dict, masters, fmt="json"))
+
+
