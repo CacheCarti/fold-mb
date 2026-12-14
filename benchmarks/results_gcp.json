@@ -1,0 +1,140 @@
+{
+  "environment": {
+    "gcp_machine": "c2-standard-8 (Spot)",
+    "cpu": "Intel Xeon 3.10GHz (4 physical cores / 8 vCPUs)",
+    "ram_gb": 32,
+    "os": "Ubuntu 22.04 LTS (Linux 6.8.0-1077-gcp x86_64)",
+    "python": "3.10.12",
+    "flint": "python-flint 0.9.0 (C FLINT 3.1 / FLINT 2.8)",
+    "singular": "4.2.1",
+    "macaulay2": "1.19.1",
+    "form": "4.2"
+  },
+  "benchmarks": {
+    "benchmark_1_lhc_29_hyperplanes": {
+      "topology": "2-loop 5-point non-planar double-pentagon (Bendle et al. / de Korte & Yu 2026)",
+      "hyperplanes_M": 29,
+      "variables_r": 6,
+      "fold_mb_crt61_sec": 0.2661,
+      "fold_mb_pass1_sec": 0.0819,
+      "fold_mb_pass2_sec": 0.1318,
+      "fold_mb_nbc_terms": 38,
+      "singular_slimgb_sec": ">60s (timeout)",
+      "macaulay2_gb_sec": ">60s (timeout)",
+      "speedup_vs_sota": ">225x"
+    },
+    "benchmark_2_scaling_ladder": {
+      "topology": "Coupled multi-parameter MB arrangement (M = r + 2, 4 parameters)",
+      "r4_M6": {"fold_mb_sec": 1.0203, "singular_sec": 0.0068, "m2_sec": 0.2871, "nbc_terms": 13},
+      "r6_M8": {"fold_mb_sec": 1.2610, "singular_sec": 0.0069, "m2_sec": 0.2841, "nbc_terms": 22},
+      "r8_M10": {"fold_mb_sec": 1.5532, "singular_sec": 0.0078, "m2_sec": 0.2894, "nbc_terms": 33},
+      "r10_M12": {"fold_mb_sec": 3.2349, "singular_sec": 0.0093, "m2_sec": 0.2858, "nbc_terms": 46},
+      "r12_M14": {"fold_mb_sec": 10.1127, "singular_sec": 0.0112, "m2_sec": 0.2927, "nbc_terms": 61}
+    },
+    "benchmark_3_central_degeneracy": {
+      "topology": "Central degenerate arrangement (r=4, M=8, all Delta_C = 0)",
+      "fold_mb_flint_sec": 0.0993,
+      "canonical_nbc_terms": 71,
+      "spurious_denominators": 0
+    },
+    "benchmark_4_torsion_epsilon": {
+      "topology": "2-fold triple-pinched integral under non-unimodular lattice transformations",
+      "g1_sec": 2.5973,
+      "g2_sec": 1.9640,
+      "g3_sec": 2.2034,
+      "g4_sec": 2.3081,
+      "leading_pole_certified": true
+    },
+    "benchmark_5_minkowski_thresholds": {
+      "1loop_bubble_s10_sec": 0.2869,
+      "1loop_bubble_cut_diff": "8.2e-8",
+      "2loop_sunset_32k_sobol_sec": 0.2984,
+      "2loop_sunset_qmc_val": 4.032611
+    },
+    "step_1_2_flat_jet_blackbox_reconstruction": {
+      "topology": "3-var 6-hyperplane central+affine rational function",
+      "step1_flat_jet_sec": 0.0425,
+      "simple_flats": 8,
+      "degenerate_flats": 3,
+      "thiele_probes": 15,
+      "fp_probes": 62,
+      "reconstruct_sec": 0.2027,
+      "exact_symbolic_residual": 0,
+      "dense_fit_comparison": "62 probes vs >350 probes (dense)"
+    },
+    "step_3_c_baikov_spanning_cut_laporta": {
+      "2loop_sunrise_on_shell": {
+        "D_max_1_syzygies": 1,
+        "D_max_1_sec": 0.2485,
+        "D_max_2_syzygies": 33,
+        "D_max_2_sec": 3.6106,
+        "backend": "flint_nmod_rref_crt"
+      },
+      "2loop_planar_double_box": {
+        "baikov_variables": 9,
+        "cut_propagators": 7,
+        "D_max_2_syzygies": 32,
+        "syz_generation_sec": 9.086,
+        "laporta_reduction_sec": 2.502,
+        "canonical_masters": 2,
+        "exact_rational_lift": true
+      }
+    },
+    "step_4_stratified_nonlinear_pfd": {
+      "topology": "3 irreducible quadratics D1=x^2-y-1, D2=xy-2, D3=y^2+x-3 with init_m=(2,1,1)",
+      "tier2_nullstellensatz_sec": 0.0102,
+      "spurious_denominators": 0,
+      "exact_symbolic_residual": 0
+    },
+    "benchmark_form_linapart3": {
+      "topology": "Double-pentagon dlog-basis IBP coefficient matrix (Bendle et al. 2020 / Boehm et al. 2020)",
+      "entry_17_027": {
+        "linapart3_tform_w8_sec": 0.03,
+        "fold_mb_sec": 0.0235,
+        "fold_mb_terms": 1,
+        "residual": 0
+      },
+      "entry_03_089": {
+        "hyperplanes": 7,
+        "max_multiplicity": 3,
+        "linapart3_cache_sec": 5.66,
+        "linapart3_det_sec": 25.99,
+        "fold_mb_sec": 0.2998,
+        "fold_mb_pass1_sec": 0.2823,
+        "fold_mb_pass2_sec": 0.0136,
+        "fold_mb_terms": 424,
+        "speedup_vs_linapart3_cache": "18.8x",
+        "speedup_vs_linapart3_det": "86.7x",
+        "residual": 0
+      }
+    },
+    "benchmark_singular_baikov_syzygy": {
+      "topology": "2-loop massless planar double box (n=9 Baikov variables, 7 cuts)",
+      "singular_4_2_1_syz_sec": ">120s (timeout)",
+      "singular_memory_mb": ">752 MB",
+      "fold_mb_syz_generation_sec": 9.086,
+      "fold_mb_laporta_sec": 2.502,
+      "fold_mb_memory_mb": "<85 MB",
+      "fold_mb_masters": 2,
+      "speedup_vs_singular": ">10.3x"
+    },
+    "benchmark_pysecdec_qmc": {
+      "topology": "1-loop massive bubble above physical threshold (s = 10 > 4m^2 = 4)",
+      "pysecdec_1_6_6": {
+        "codegen_sec": 0.3662,
+        "cpp_compile_sec": 33.166,
+        "qmc_eval_sec": 0.2007,
+        "qmc_samples": 1625248,
+        "total_cold_sec": 33.73,
+        "error_target": "1e-4"
+      },
+      "fold_mb_analytic": {
+        "eval_sec": 0.0003,
+        "qmc_samples": 0,
+        "error": 0.0,
+        "speedup_vs_qmc_eval": ">650x",
+        "speedup_vs_cold_start": ">110000x"
+      }
+    }
+  }
+}
