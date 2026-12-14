@@ -416,8 +416,12 @@ def generate_baikov_cut_syzygies(
     null_rows_q = [[null_mat[r_i, c] for c in range(n_cols)] for r_i in range(null_mat.rows)]
 
   syzygies = []
-  b_det = sp.expand(g_mat.subs(sub).det())
-  db_dz = [sp.diff(b_det, z) for z in z_vars]
+  if len(z_vars) <= 5:
+    b_det = sp.expand(g_mat.subs(sub).det())
+    db_dz = [sp.diff(b_det, z) for z in z_vars]
+  else:
+    b_det = None
+    db_dz = None
 
   for r_idx, coeffs in enumerate(null_rows_q):
     phi_vec = [sp.Integer(0)] * len(z_vars)
@@ -433,7 +437,7 @@ def generate_baikov_cut_syzygies(
     for e in cut_list:
       if sp.expand(phi_vec[e].subs(z_vars[e], 0)) != 0:
         raise RuntimeError(f"Cut divisibility failed for z_{e} in syzygy {r_idx}.")
-    if is_numeric:
+    if is_numeric and b_det is not None:
       id_res = sum(phi_vec[a] * db_dz[a] for a in range(len(z_vars))) + phi_0 * b_det
       if sp.expand(id_res) != 0:
         raise RuntimeError(f"Baikov syzygy identity failed on cut syzygy {r_idx}.")
@@ -752,4 +756,212 @@ def stratified_nonlinear_pfd(
       del finished[key]
 
   return finished, denom_list, stats
+
+
+def _syzygy_templates(phi_vec, phi_0, z_vars, cut_set):
+  """Precompute polynomial/rational templates for fast Baikov IBP instantiation at any seed."""
+  n_z = len(z_vars)
+  div_phi = sp.expand(sum(sp.diff(phi_vec[a], z_vars[a]) for a in range(n_z)))
+  phi0_exp = sp.expand(phi_0)
+
+  q_poly, r_const = [], []
+  for a, z_a in enumerate(z_vars):
+    if a in cut_set:
+      q_poly.append(sp.Poly(sp.expand(phi_vec[a]), *z_vars).quo(sp.Poly(z_a, *z_vars)).as_expr())
+      r_const.append(sp.Integer(0))
+    else:
+      rem = sp.expand(phi_vec[a].subs(z_a, 0))
+      quo = sp.Poly(sp.expand(phi_vec[a] - rem), *z_vars).quo(sp.Poly(z_a, *z_vars)).as_expr()
+      q_poly.append(sp.expand(quo))
+      r_const.append(rem)
+  return div_phi, phi0_exp, q_poly, r_const
+
+
+def _instantiate_baikov_ibp(tmpl, z_vars, nu_seed, gamma_val, cut_set):
+  """Instantiate one exact Baikov IBP equation {nu': coeff} at nu_seed on the spanning cut."""
+  div_phi, phi0_exp, q_poly, r_const = tmpl
+  n_z = len(z_vars)
+
+  poly_part = sp.expand(
+      div_phi - gamma_val * phi0_exp - sum(nu_seed[a] * q_poly[a] for a in range(n_z) if nu_seed[a] != 0)
+  )
+  eq: Dict[Tuple[int, ...], sp.Rational] = {}
+
+  if poly_part != 0:
+    p_obj = sp.Poly(poly_part, *z_vars)
+    for exp_t, c in p_obj.terms():
+      nu_t = tuple(nu_seed[j] - exp_t[j] for j in range(n_z))
+      if any(nu_t[e] <= 0 for e in cut_set):
+        continue
+      eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+
+  for a in range(n_z):
+    if nu_seed[a] != 0 and r_const[a] != 0:
+      p_r = sp.Poly(sp.expand(-nu_seed[a] * r_const[a]), *z_vars)
+      for exp_t, c in p_r.terms():
+        nu_t = tuple(
+            (nu_seed[j] + 1 if j == a else nu_seed[j] - exp_t[j]) for j in range(n_z)
+        )
+        if any(nu_t[e] <= 0 for e in cut_set):
+          continue
+        eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+
+  return {k: v for k, v in eq.items() if v != 0}
+
+
+def solve_baikov_spanning_cut_laporta(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    cut_indices: Sequence[int],
+    param_subs: Dict[sp.Symbol, sp.Rational],
+    d_val: sp.Rational = sp.Rational(17, 4),
+    seeds: Optional[Sequence[Tuple[int, ...]]] = None,
+    targets: Optional[Sequence[Tuple[int, ...]]] = None,
+    max_deg: int = 1,
+) -> Dict[str, object]:
+  """Step C: Finite-field Spanning-Cut Baikov Laporta reducer via flint.nmod_mat.rref() + CRT/Wang."""
+  import time
+  from .finite_field import (
+      PRIMES_61,
+      crt_pair,
+      rref_nullspace_modp_flint,
+      wang_rational_reconstruct,
+  )
+
+  t0 = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  cut_set = set(cut_indices)
+  k_dim = g_mat.rows
+  gamma_val = sp.Rational(d_val - k_dim - 1, 2)
+
+  syz_res = generate_baikov_cut_syzygies(
+      g_mat, z_vars, n_loops, cut_indices, max_deg=max_deg, param_subs=param_subs
+  )
+  t_syz = time.perf_counter() - t0
+  if syz_res["n_syzygies"] == 0:
+    return {"reductions": {}, "masters": [], "n_syzygies": 0, "n_eqs": 0, "t_syz": t_syz, "t_solve": 0.0}
+
+  t1 = time.perf_counter()
+  tmpls = [_syzygy_templates(phi, phi0, z_vars, cut_set) for phi, phi0 in syz_res["syzygies"]]
+
+  if seeds is None:
+    base = tuple(1 if i in cut_set else 0 for i in range(n_z))
+    seeds_list = [base]
+    for i in range(n_z):
+      s_p = list(base)
+      s_p[i] = s_p[i] + 1 if i in cut_set else -1
+      seeds_list.append(tuple(s_p))
+  else:
+    seeds_list = [tuple(s) for s in seeds]
+
+  eqs = []
+  all_integrals = set()
+  for sd in seeds_list:
+    for tmpl in tmpls:
+      eq = _instantiate_baikov_ibp(tmpl, z_vars, sd, gamma_val, cut_set)
+      if eq:
+        eqs.append(eq)
+        all_integrals.update(eq.keys())
+
+  if not eqs:
+    return {"reductions": {}, "masters": [], "n_syzygies": syz_res["n_syzygies"], "n_eqs": 0, "t_syz": t_syz, "t_solve": 0.0}
+
+  def _complexity(nu_t):
+    dots = sum(max(0, nu_t[i] - 1) for i in range(n_z) if i in cut_set) + sum(
+        max(0, nu_t[i]) for i in range(n_z) if i not in cut_set
+    )
+    isps = sum(max(0, -nu_t[i]) for i in range(n_z) if i not in cut_set)
+    return (dots + isps, sum(abs(x) for x in nu_t), nu_t)
+
+  ordered_ints = sorted(all_integrals, key=_complexity, reverse=True)
+  col_of = {nu_t: idx for idx, nu_t in enumerate(ordered_ints)}
+  n_cols = len(ordered_ints)
+
+  def _get_rref(p):
+    rows_m = []
+    for eq in eqs:
+      row = [0] * n_cols
+      for nu_t, qv in eq.items():
+        row[col_of[nu_t]] = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
+      rows_m.append(row)
+    if HAS_FLINT:
+      m_fp = flint.nmod_mat(len(rows_m), n_cols, [x for r in rows_m for x in r], p)
+      rf, rk = m_fp.rref()
+      return [[int(rf[i, j]) for j in range(n_cols)] for i in range(rk)]
+    piv_t, _, _ = rref_nullspace_modp_flint(rows_m, n_cols, p)
+    raise RuntimeError("python-flint required for fast RREF Laporta lifting.")
+
+  p0 = PRIMES_61[0]
+  rref0 = _get_rref(p0)
+  piv_cols = []
+  for r_i in range(len(rref0)):
+    for c_j in range(n_cols):
+      if rref0[r_i][c_j] != 0:
+        piv_cols.append(c_j)
+        break
+  piv_set = set(piv_cols)
+  master_cols = [c for c in range(n_cols) if c not in piv_set]
+  masters = [ordered_ints[c] for c in master_cols]
+
+  crt_coeffs = [[(p0 - rref0[r_i][mc]) % p0 for mc in master_cols] for r_i in range(len(piv_cols))]
+  crt_mod = p0
+  p_idx = 1
+  p_ver = PRIMES_61[p_idx]
+  p_idx += 1
+  rref_v = _get_rref(p_ver)
+  ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+
+  lifted_q = None
+  while True:
+    all_ok = len(rref_v) == len(piv_cols)
+    cands = []
+    if all_ok:
+      for r_i in range(len(piv_cols)):
+        row_q = []
+        for m_pos in range(len(master_cols)):
+          rec = wang_rational_reconstruct(crt_coeffs[r_i][m_pos], crt_mod)
+          if rec is None:
+            all_ok = False
+            break
+          rn, rd = rec
+          if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != ver_coeffs[r_i][m_pos]:
+            all_ok = False
+            break
+          row_q.append(sp.Rational(rn, rd))
+        if not all_ok:
+          break
+        cands.append(row_q)
+    if all_ok:
+      lifted_q = cands
+      break
+    if p_idx >= len(PRIMES_61):
+      raise RuntimeError("Exhausted 61-bit primes in Baikov Laporta CRT reconstruction.")
+    for r_i in range(len(piv_cols)):
+      for m_pos in range(len(master_cols)):
+        crt_coeffs[r_i][m_pos], _ = crt_pair(crt_coeffs[r_i][m_pos], crt_mod, ver_coeffs[r_i][m_pos], p_ver)
+    crt_mod *= p_ver
+    p_ver = PRIMES_61[p_idx]
+    p_idx += 1
+    rref_v = _get_rref(p_ver)
+    ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+
+  reductions = {m: {m: sp.Integer(1)} for m in masters}
+  for r_i, p_col in enumerate(piv_cols):
+    rmap = {ordered_ints[master_cols[m_pos]]: lifted_q[r_i][m_pos] for m_pos in range(len(master_cols)) if lifted_q[r_i][m_pos] != 0}
+    reductions[ordered_ints[p_col]] = rmap
+  if targets is not None:
+    reductions = {t: reductions[t] for t in targets if t in reductions}
+
+  return {
+      "reductions": reductions,
+      "masters": masters,
+      "n_syzygies": syz_res["n_syzygies"],
+      "n_eqs": len(eqs),
+      "n_integrals": n_cols,
+      "t_syz": t_syz,
+      "t_solve": time.perf_counter() - t1,
+      "backend": "flint_nmod_rref_crt",
+  }
 

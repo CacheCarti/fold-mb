@@ -62,6 +62,7 @@ from .nonlinear import (
     generate_baikov_cut_syzygies,
     gram_matrix_from_scalar_products,
     nullstellensatz_peel_modp,
+    solve_baikov_spanning_cut_laporta,
     stratified_nonlinear_pfd,
     sylvester_circuit_peel,
 )
@@ -127,6 +128,7 @@ __all__ = [
     "gram_matrix_from_scalar_products",
     "baikov_tangent_vectors",
     "generate_baikov_cut_syzygies",
+    "solve_baikov_spanning_cut_laporta",
     "export_nbc_pfd",
     "export_laurent_series",
     "export_diff_eq",

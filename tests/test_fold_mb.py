@@ -1112,6 +1112,49 @@ def test_step4_stratified_nonlinear_pfd_3tier():
   assert sp.simplify(recon - 1 / (D1**2 * D2 * D3)) == 0
 
 
+def test_stepc_baikov_spanning_cut_laporta_bubble_and_double_box():
+  """Verify Step C finite-field Spanning-Cut Baikov Laporta reducer on bubble & 2-loop double box."""
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products, solve_baikov_spanning_cut_laporta
+
+  # 1. 1-loop equal-mass bubble maximal cut at d=5/2
+  z1, z2, s, m2 = sp.symbols("z1 z2 s m2")
+  g_bub = gram_matrix_from_scalar_products(
+      1, 1, (z1, z2), {(0, 0): z1 + m2, (0, 1): (z2 - z1 - s) / 2, (1, 1): s}
+  )
+  r_bub = solve_baikov_spanning_cut_laporta(
+      g_bub, (z1, z2), 1, (0, 1), {s: 5, m2: 1}, d_val=sp.Rational(5, 2), seeds=[(2, 1)], max_deg=2
+  )
+  assert r_bub["masters"] == [(1, 1)]
+  assert r_bub["reductions"][(2, 1)] == {(1, 1): sp.Rational(1, 2)}
+
+  # 2. 2-loop massless planar double box (L=2, E=3, K=5, n=9 Baikov vars, 7-propagator maximal cut)
+  z3, z4, z5, z6, z7, z8, z9, t = sp.symbols("z3 z4 z5 z6 z7 z8 z9 t")
+  g_dbox = gram_matrix_from_scalar_products(
+      2, 3, (z1, z2, z3, z4, z5, z6, z7, z8, z9),
+      {
+          (0, 0): z1, (0, 1): (z1 + z4 - z7) / 2, (0, 2): (z2 - z1) / 2,
+          (0, 3): (z3 - z2 - s) / 2, (0, 4): (z8 - z3 + s) / 2,
+          (1, 1): z4, (1, 2): (z9 - z4) / 2, (1, 3): (z5 - z9 - s) / 2, (1, 4): (z6 - z5 + s) / 2,
+          (2, 2): 0, (2, 3): s / 2, (2, 4): -(s + t) / 2,
+          (3, 3): 0, (3, 4): t / 2, (4, 4): 0,
+      },
+  )
+  base = (1, 1, 1, 1, 1, 1, 1, 0, 0)
+  seeds = [base, (1, 1, 1, 1, 1, 1, 1, -1, 0), (1, 1, 1, 1, 1, 1, 1, 0, -1)]
+  res = solve_baikov_spanning_cut_laporta(
+      g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      {s: 11, t: -3}, d_val=sp.Rational(17, 4), seeds=seeds, max_deg=2,
+  )
+  assert res["n_syzygies"] == 32
+  assert res["masters"] == [(1, 1, 1, 1, 1, 1, 1, -1, 0), base]
+  assert res["reductions"][(1, 1, 1, 1, 1, 1, 1, 0, -1)] == {(1, 1, 1, 1, 1, 1, 1, -1, 0): 1}
+  assert res["reductions"][(1, 1, 1, 1, 1, 1, 1, -2, 0)] == {
+      (1, 1, 1, 1, 1, 1, 1, -1, 0): sp.Rational(-57, 10),
+      base: sp.Rational(-33, 10),
+  }
+
+
+
 
 
 
