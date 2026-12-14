@@ -79,6 +79,10 @@ from .exporters import (
     export_laurent_series,
     export_nbc_pfd,
 )
+from .fold_solve import (
+    build_macaulay_action_matrices,
+    fold_solve_0d,
+)
 
 __version__ = "1.3.0"
 
@@ -148,6 +152,8 @@ __all__ = [
     "export_nbc_pfd",
     "export_laurent_series",
     "export_diff_eq",
+    "build_macaulay_action_matrices",
+    "fold_solve_0d",
 ]
 
 

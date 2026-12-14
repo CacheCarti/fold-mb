@@ -1256,6 +1256,38 @@ def test_automated_multicut_spanning_cut_gluing():
   assert abs(lhs - rhs) < 1e-12
 
 
+def test_fold_solve_0d_robotics_vision_kinetics():
+  """Verify Phase 1 FOLD-Solve Gröbner-free Macaulay Action-Matrix 0D solver."""
+  from fold_mb.fold_solve import fold_solve_0d
+
+  x, y, z = sp.symbols("x y z")
+
+  # 1. Classic 2D nonlinear intersection (2-link planar IK / circle-hyperbola)
+  sol1 = fold_solve_0d([x**2 + y**2 - 5, x * y - 2], (x, y))
+  assert sol1["n_roots"] == 4
+  assert sol1["max_residual"] < 1e-12
+  pts1 = {(round(float(r[x]), 6), round(float(r[y]), 6)) for r in sol1["roots"]}
+  assert pts1 == {(1.0, 2.0), (-1.0, -2.0), (2.0, 1.0), (-2.0, -1.0)}
+
+  # 2. 3-variable coupled quadratic system (8 distinct roots, chemical steady states / 3D pose)
+  polys3 = [x**2 + y + z - 3, x + y**2 + z - 5, x + y + z**2 - 7]
+  sol3 = fold_solve_0d(polys3, (x, y, z))
+  assert sol3["n_roots"] == 8
+  assert sol3["max_residual"] < 1e-11
+  # Verify exact commutativity of lifted rational action matrices
+  mx = sol3["action_matrices"][x]
+  my = sol3["action_matrices"][y]
+  mz = sol3["action_matrices"][z]
+  assert mx * my == my * mx
+  assert mx * mz == mz * mx
+  assert my * mz == mz * my
+
+  # 3. Inconsistent system -> 0 roots
+  sol_empty = fold_solve_0d([x**2 + y**2 - 1, x**2 + y**2 - 2], (x, y))
+  assert sol_empty["n_roots"] == 0
+  assert sol_empty["roots"] == []
+
+
 
 
 
