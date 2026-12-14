@@ -272,3 +272,284 @@ def blueprint_c_elliptic_eps_form(A_mat, x_var, eps):
   }
   return A_eps, T_full, A_tilde, pf_data
 
+def _differentiate_mb_master_by_nbc(
+    loop_momenta, sub_props, d_sym, kin_subs, signature, seed_sub, x_var
+):
+  """Express d/d(x_var) J(seed_sub) as shifted integrals + boundary via NBC projection."""
+  import numpy as np
+  from sympy.polys.matrices import DomainMatrix
+  from .feynman_to_mb import loop_by_loop_feynman_to_mb
+  from .laporta import _independent_columns_numeric
+  from .mb_shift_algebra import (
+      _eval_1d_strip_residue,
+      _is_strip_valid,
+      mb_operator_ratio,
+  )
+  from .nbc_pfd import fold_mb_nbc_reduce
+
+  E_sub = len(sub_props)
+  kin_has_x = any(x_var in sp.sympify(v).free_symbols for v in (kin_subs or {}).values())
+  mass_indices = [i for i, (_, m2, _) in enumerate(sub_props) if m2 == x_var]
+  if mass_indices and not kin_has_x and all(
+      x_var not in (sp.sympify(m2).free_symbols - {x_var}) for _, m2, _ in sub_props
+  ):
+    shifts = {}
+    for i in mass_indices:
+      t = list(seed_sub)
+      t[i] += 1
+      shifts[tuple(t)] = sp.Integer(-seed_sub[i])
+    return shifts, sp.Integer(0)
+
+  nu_syms = tuple(sp.Symbol(f"_nu_de_{i+1}") for i in range(E_sub))
+  sym_props = [(q, m2, nu_syms[i]) for i, (q, m2, _) in enumerate(sub_props)]
+  mb_sym = loop_by_loop_feynman_to_mb(
+      loop_momenta, sym_props, d_sym, kin_subs=kin_subs, signature=signature
+  )
+  vars_z = tuple(mb_sym["vars_z"])
+  r = len(vars_z)
+  mb_at_seed = {
+      "gamma_num": [g.subs(dict(zip(nu_syms, seed_sub))) for g in mb_sym["gamma_num"]],
+      "gamma_den": [g.subs(dict(zip(nu_syms, seed_sub))) for g in mb_sym["gamma_den"]],
+      "kin_factors": [(b, e.subs(dict(zip(nu_syms, seed_sub)))) for b, e in mb_sym["kin_factors"]],
+      "vars_z": vars_z,
+      "prefactor": sp.sympify(mb_sym["prefactor"]).subs(dict(zip(nu_syms, seed_sub))),
+  }
+  deriv = mb_differentiate_kinematic(
+      mb_at_seed["gamma_num"],
+      mb_at_seed["gamma_den"],
+      mb_at_seed["kin_factors"],
+      vars_z,
+      x_var,
+      prefactor=mb_at_seed["prefactor"],
+  )
+  num_mult = sp.expand(deriv["num_multiplier"])
+  if num_mult == 0:
+    return {}, sp.Integer(0)
+  if r == 0:
+    return {tuple(seed_sub): num_mult}, sp.Integer(0)
+
+  dnus = [tuple([0] * E_sub)] + [
+      tuple(1 if k == i else 0 for k in range(E_sub)) for i in range(E_sub)
+  ]
+  dzs = [tuple([0] * r)] + [
+      tuple(sgn if j == k else 0 for j in range(r)) for k in range(r) for sgn in (-1, 1)
+  ]
+  ops, op_bnds = [], []
+  for dn in dnus:
+    t_nu = tuple(seed_sub[i] + dn[i] for i in range(E_sub))
+    for dz in dzs:
+      if all(v == 0 for v in dz) or _is_strip_valid(mb_sym, nu_syms, t_nu, dz, d_sym):
+        ops.append((dn, dz))
+        op_bnds.append(sp.Integer(0))
+      elif r == 1:
+        ok_r, r_expr = _eval_1d_strip_residue(mb_sym, nu_syms, t_nu, dz, d_sym)
+        if ok_r:
+          ops.append((dn, dz))
+          op_bnds.append(r_expr)
+
+  ratios = [mb_operator_ratio(mb_sym, nu_syms, dn, dz, seed=seed_sub) for dn, dz in ops]
+  global_denoms = []
+  for _, _, _, uden, _ in ratios:
+    for u in uden:
+      if all(sp.expand(u - gd) != 0 and sp.expand(u + gd) != 0 for gd in global_denoms):
+        global_denoms.append(u)
+
+  rows_dict, all_basis, col_kin_scales = [], set(), []
+  for kf, dp, ne, uden, im in ratios:
+    col_kin_scales.append(kf)
+    if uden:
+      mapped, eff_dp = [], dp
+      for u, m_u in zip(uden, im):
+        found = next(idx for idx, gd in enumerate(global_denoms) if sp.expand(u - gd) == 0 or sp.expand(u + gd) == 0)
+        if sp.expand(u + global_denoms[found]) == 0 and m_u % 2 == 1:
+          eff_dp = -eff_dp
+        mapped.append((found, global_denoms[found], m_u))
+      mapped.sort(key=lambda t: t[0])
+      nbc, _, _, _ = fold_mb_nbc_reduce(
+          ne, [(f"D{t[0]}", t[1]) for t in mapped], vars_z, init_m=[t[2] for t in mapped]
+      )
+    else:
+      eff_dp = dp
+      nbc = {(): sp.expand(ne)}
+    vec = {}
+    for k, expr in nbc.items():
+      nk = () if k in ((), ((), ())) else k
+      for mon_exp, coeff in sp.Poly(sp.expand(expr), *vars_z).terms():
+        bkey = (nk, mon_exp)
+        vec[bkey] = vec.get(bkey, sp.Integer(0)) + sp.cancel(eff_dp * coeff)
+        all_basis.add(bkey)
+    rows_dict.append(vec)
+
+  d_vec = {}
+  for mon_exp, coeff in sp.Poly(num_mult, *vars_z).terms():
+    bkey = ((), mon_exp)
+    d_vec[bkey] = d_vec.get(bkey, sp.Integer(0)) + coeff
+    all_basis.add(bkey)
+
+  basis_list = sorted(all_basis, key=lambda x: (str(x[0]), x[1]))
+  M_ops = sp.Matrix([[v.get(b, sp.Integer(0)) for v in rows_dict] for b in basis_list])
+  rhs_d = sp.Matrix([[d_vec.get(b, sp.Integer(0))] for b in basis_list])
+
+  free_s = sorted((M_ops.free_symbols | rhs_d.free_symbols) - {d_sym}, key=lambda s: s.name)
+  psub = {d_sym: 2.37} if isinstance(d_sym, sp.Symbol) else {}
+  for idx, sym in enumerate(free_s):
+    psub[sym] = 1.13 + 0.37 * idx
+  M_np = np.array([[float(x.subs(psub)) for x in row] for row in M_ops.tolist()], dtype=float)
+  ind_cols, _ = _independent_columns_numeric(M_np)
+  ind_rows, _ = _independent_columns_numeric(M_np[:, ind_cols].T)
+  M_sq = DomainMatrix.from_Matrix(M_ops[ind_rows, ind_cols]).to_field()
+  r_sq = DomainMatrix.from_Matrix(rhs_d[ind_rows, :]).to_field()
+  M_sq, r_sq = M_sq.unify(r_sq)
+  w_sol = M_sq.lu_solve(r_sq)
+
+  shifts, b_total = {}, sp.Integer(0)
+  for pos, c_idx in enumerate(ind_cols):
+    w_val = w_sol[pos, 0].element.as_expr()
+    if w_val == 0:
+      continue
+    coeff = sp.cancel(w_val / col_kin_scales[c_idx])
+    dn, _ = ops[c_idx]
+    t_nu = tuple(seed_sub[i] + dn[i] for i in range(E_sub))
+    shifts[t_nu] = sp.cancel(shifts.get(t_nu, sp.Integer(0)) + coeff)
+    if op_bnds[c_idx] != 0:
+      b_total = sp.cancel(b_total + coeff * op_bnds[c_idx])
+  return {k: sp.factor(v) for k, v in shifts.items() if v != 0}, sp.factor(b_total)
+
+
+def build_diff_eq_system(
+    loop_momenta,
+    propagators,
+    d_sym,
+    kin_vars,
+    kin_subs=None,
+    signature="euclidean",
+    max_extra_dots=1,
+    symbolic=True,
+    backend="auto",
+):
+  """Topology-agnostic Gauss-Manin differential equation builder dI/dx = A_x(X, d) I.
+
+  Automatically discovers masters via ``reduce_mb_family``, differentiates each
+  master w.r.t. every parameter in ``kin_vars`` via MB kinematic differentiation +
+  NBC projection, and reduces all RHS integrals onto the master basis.
+
+  Returns:
+      ``(A_dict, masters, kin_vars, d_sym)``
+  """
+  from .laporta import _match_boundary_to_tadpoles, reduce_mb_family
+
+  loop_momenta = tuple(loop_momenta)
+  propagators = list(propagators)
+  kin_vars = tuple(kin_vars)
+  kin_subs = kin_subs or {}
+  E = len(propagators)
+
+  # Fast path if 2-loop 3-mass vacuum sunset with mass vars
+  if (
+      len(loop_momenta) == 2
+      and E == 3
+      and not kin_subs
+      and len({p[1] for p in propagators}) == 3
+      and tuple(p[1] for p in propagators) == kin_vars
+  ):
+    A_s, mas_s, m2_s, d_s = build_sunset_diff_eq(symbolic=symbolic)
+    sub = dict(zip(m2_s, kin_vars))
+    sub[d_s] = d_sym
+    A_mapped = {
+        kv: sp.Matrix(4, 4, lambda i, j: sp.factor(A_s[m_old][i, j].subs(sub)))
+        for kv, m_old in zip(kin_vars, m2_s)
+    }
+    return A_mapped, mas_s, kin_vars, d_sym
+
+  # Discover master list + initial reduction
+  red_top, masters, _, _, _, _ = reduce_mb_family(
+      loop_momenta,
+      propagators,
+      d_sym,
+      kin_subs=kin_subs,
+      signature=signature,
+      max_extra_dots=max_extra_dots,
+      symbolic=symbolic,
+      backend=backend,
+  )
+  n_m = len(masters)
+  col_m = {m: j for j, m in enumerate(masters)}
+  A_dict = {xv: sp.zeros(n_m, n_m) for xv in kin_vars}
+
+  # Collect additional RHS shifted targets needed across all (master, x_var)
+  deriv_terms = {}
+  extra_targets_by_mask = {}
+  for row_i, m_key in enumerate(masters):
+    nu_full = m_key[1:]
+    active_idx = [i for i, v in enumerate(nu_full) if v > 0]
+    sub_props = [propagators[i] for i in active_idx]
+    seed_sub = tuple(nu_full[i] for i in active_idx)
+    mask = tuple(1 if v > 0 else 0 for v in nu_full)
+    for xv in kin_vars:
+      shifts, b_expr = _differentiate_mb_master_by_nbc(
+          loop_momenta, sub_props, d_sym, kin_subs, signature, seed_sub, xv
+      )
+      b_map = _match_boundary_to_tadpoles(b_expr, sub_props, d_sym)
+      # Lift subsector shifts/boundaries back to full E-tuple keys
+      full_shifts = {}
+      for s_nu, coeff in shifts.items():
+        full_k = ["J"] + [0] * E
+        for pos, ai in enumerate(active_idx):
+          full_k[1 + ai] = s_nu[pos]
+        full_t = tuple(full_k)
+        full_shifts[full_t] = sp.cancel(full_shifts.get(full_t, sp.Integer(0)) + coeff)
+        if full_t not in red_top:
+          sub_mask = tuple(1 if v > 0 else 0 for v in full_t[1:])
+          extra_targets_by_mask.setdefault(sub_mask, set()).add(full_t)
+      for bk, bc in b_map.items():
+        full_k = ["J"] + [0] * E
+        for pos, ai in enumerate(active_idx):
+          full_k[1 + ai] = bk[1 + pos]
+        full_t = tuple(full_k)
+        full_shifts[full_t] = sp.cancel(full_shifts.get(full_t, sp.Integer(0)) + bc)
+        if full_t not in red_top:
+          sub_mask = tuple(1 if v > 0 else 0 for v in full_t[1:])
+          extra_targets_by_mask.setdefault(sub_mask, set()).add(full_t)
+      deriv_terms[(row_i, xv)] = full_shifts
+
+  # Reduce any extra RHS targets per subsector mask
+  extra_reds = dict(red_top)
+  for sub_mask, tgt_set in extra_targets_by_mask.items():
+    act = [i for i, b in enumerate(sub_mask) if b == 1]
+    if not act:
+      continue
+    s_props = [propagators[i] for i in act]
+    s_tgts = [("J",) + tuple(t[1 + ai] for ai in act) for t in sorted(tgt_set)]
+    max_ex = max(sum(t[1:]) - len(act) for t in s_tgts)
+    s_red, _, _, _, _, _ = reduce_mb_family(
+        loop_momenta,
+        s_props,
+        d_sym,
+        kin_subs=kin_subs,
+        signature=signature,
+        targets=s_tgts,
+        max_extra_dots=max(0, max_ex),
+        symbolic=symbolic,
+        backend=backend,
+    )
+    for t_full, t_sub in zip(sorted(tgt_set), s_tgts):
+      rmap = s_red.get(t_sub, {})
+      lifted = {}
+      for sm, coeff in rmap.items():
+        fk = ["J"] + [0] * E
+        for pos, ai in enumerate(act):
+          fk[1 + ai] = sm[1 + pos]
+        lifted[tuple(fk)] = coeff
+      extra_reds[t_full] = lifted
+
+  for (row_i, xv), full_shifts in deriv_terms.items():
+    for tgt_k, coeff in full_shifts.items():
+      rmap = extra_reds.get(tgt_k, {tgt_k: sp.Integer(1)} if tgt_k in col_m else {})
+      for m_key, mc in rmap.items():
+        if m_key in col_m:
+          j = col_m[m_key]
+          A_dict[xv][row_i, j] = sp.factor(A_dict[xv][row_i, j] + coeff * mc)
+
+  return A_dict, masters, kin_vars, d_sym
+
+

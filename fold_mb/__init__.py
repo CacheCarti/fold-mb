@@ -9,13 +9,16 @@ from .finite_field import (
 )
 from .laporta import (
     build_and_solve_sunset_laporta,
+    reduce_mb_family,
     reduce_sunset_mb_rhs_fold,
     verify_sunset_numerical_d52,
 )
 from .epsilon import fold_mb_epsilon_resolve, torsion_projector_eval
 from .mb_shift_algebra import (
+    generate_mb_shift_equations,
     generate_sunset_mb_shift_equations,
     mb_contour_shift_factor,
+    mb_operator_ratio,
     mb_parameter_shift_factor,
 )
 from .barnes_pruner import prune_barnes_lemmas
@@ -27,6 +30,7 @@ from .feynman_to_mb import (
 )
 from .diff_eq import (
     blueprint_c_elliptic_eps_form,
+    build_diff_eq_system,
     build_sunset_diff_eq,
     extract_sector_picard_fuchs,
     gauge_transform_connection,
@@ -54,7 +58,7 @@ from .exporters import (
     export_nbc_pfd,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "__version__",
@@ -66,12 +70,15 @@ __all__ = [
     "pass2_modp",
     "fold_mb_nbc_eval_point",
     "build_and_solve_sunset_laporta",
+    "reduce_mb_family",
     "reduce_sunset_mb_rhs_fold",
     "verify_sunset_numerical_d52",
     "fold_mb_epsilon_resolve",
     "torsion_projector_eval",
     "mb_contour_shift_factor",
+    "mb_operator_ratio",
     "mb_parameter_shift_factor",
+    "generate_mb_shift_equations",
     "generate_sunset_mb_shift_equations",
     "prune_barnes_lemmas",
     "symanzik_from_graph",
@@ -79,6 +86,7 @@ __all__ = [
     "global_symanzik_to_mb",
     "loop_by_loop_feynman_to_mb",
     "mb_differentiate_kinematic",
+    "build_diff_eq_system",
     "build_sunset_diff_eq",
     "verify_connection_flatness",
     "gauge_transform_connection",

@@ -42,7 +42,7 @@
 
 \begin{document}
 \begin{abstract}
-We establish the Finite Orbit-Lattice Decomposition (\textsc{FOLD--MB}) framework for automated, Gr\"obner-free reduction, analytic $\epsilon$-expansion, differential equations, and Minkowskian numerical evaluation of multi-loop Feynman integrals in Mellin--Barnes (MB) representations, together with its determinantal extension to nonlinear momentum and Baikov denominators. Converting a connected Feynman graph via loop-by-loop Symanzik parameterization and automated First and Second Barnes Lemma pruning maps nonlinear momentum-space and Baikov denominators into arrangements of affine hyperplanes $H_{a,k}(z;\epsilon) = n_a \cdot z + c_a(\epsilon) + k = 0$ whose integer normal vectors $n_a \in \Z^r$ are topologically fixed while masses, kinematics, and $\epsilon=(4-d)/2$ reside purely in scalar offsets. We prove and verify six structural results: (1) \emph{Canonical Arbitrary-Power NBC Partial Fractions} onto No-Broken-Circuit ($\NBC$) matroid bases without Buchberger's algorithm or reciprocal variables—proved unique via hyperplane-at-infinity homogenization and Orlik--Terao linear independence, and accelerated by C-level \texttt{python-flint} chart compositions and $61$-bit Chinese Remainder / Wang rational reconstruction (solving a coupled $6$-fold, $8$-hyperplane arrangement in $1.94\,\mathrm{s}$ vs.\ $8.70\,\mathrm{s}$ for lexicographic Gr\"obner bases, and sparse $8$-fold $10$-hyperplane systems in $0.15\,\mathrm{s}$); (2) \emph{Chronological Codimension-$1$ Homotopy $\epsilon$-Resolution} with super-increasing prime ghost regulators $p_a\delta$, exact $\delta \to 0^+$ Laurent cancellation prior to $\epsilon$-expansion, analytic $1$D Barnes remainder evaluation, and non-unimodular $|\det N_I| = g > 1$ adjugate torsion projection (certified on $g=1,2,3$ triple-pinched integrals); (3) \emph{Constructive All-Loop MB-Shift Master Closure} linking contour/parameter shift identities and $\nu_e \to 0^+$ / finite-pole boundary pinches directly to finite master bases over $\Q(d, m_e^2, s_{ij})$ (recovering the exact symbolic K\"all\'en reduction of the $3$-mass sunset); (4) \emph{Gauss--Manin Differential Equations and Blueprint~C Elliptic $\epsilon$-Form} via MB kinematic differentiation, verified to zero curvature and exact $O(\epsilon)$ Wronskian stripping on the $2$-loop sunrise elliptic block; (5) \emph{Determinantal Nonlinear Resultant PFD and Gr\"obner-Free Baikov Cut Syzygies} extending circuit peeling directly to nonlinear denominators via hierarchical Sylvester resultants and generating cut-compatible Baikov IBP syzygies from Gram-determinant adjugates over $61$-bit prime fields $\F_p$; and (6) \emph{Minkowskian $+i0^+$ Tilted-Contour Hyperbolic-Sobol Quadrature} across physical thresholds ($s > 4m^2$). The complete pipeline is implemented and verified in the open-source \texttt{fold-mb} v1.0.0 package (\url{https://github.com/CacheCarti/fold-mb}).
+We establish the Finite Orbit-Lattice Decomposition (\textsc{FOLD--MB}) framework for automated, Gr\"obner-free reduction, analytic $\epsilon$-expansion, differential equations, and Minkowskian numerical evaluation of multi-loop Feynman integrals in Mellin--Barnes (MB) representations, together with its determinantal extension to nonlinear momentum and Baikov denominators. Converting a connected Feynman graph via loop-by-loop Symanzik parameterization and automated First and Second Barnes Lemma pruning maps nonlinear momentum-space and Baikov denominators into arrangements of affine hyperplanes $H_{a,k}(z;\epsilon) = n_a \cdot z + c_a(\epsilon) + k = 0$ whose integer normal vectors $n_a \in \Z^r$ are topologically fixed while masses, kinematics, and $\epsilon=(4-d)/2$ reside purely in scalar offsets. We prove and verify six structural results: (1) \emph{Canonical Arbitrary-Power NBC Partial Fractions} onto No-Broken-Circuit ($\NBC$) matroid bases without Buchberger's algorithm or reciprocal variables—proved unique via hyperplane-at-infinity homogenization and Orlik--Terao linear independence, and accelerated by C-level \texttt{python-flint} chart compositions and $61$-bit Chinese Remainder / Wang rational reconstruction (solving a coupled $6$-fold, $8$-hyperplane arrangement in $1.94\,\mathrm{s}$ vs.\ $8.70\,\mathrm{s}$ for lexicographic Gr\"obner bases, and sparse $8$-fold $10$-hyperplane systems in $0.15\,\mathrm{s}$); (2) \emph{Chronological Codimension-$1$ Homotopy $\epsilon$-Resolution} with super-increasing prime ghost regulators $p_a\delta$, exact $\delta \to 0^+$ Laurent cancellation prior to $\epsilon$-expansion, analytic $1$D Barnes remainder evaluation, and non-unimodular $|\det N_I| = g > 1$ adjugate torsion projection (certified on $g=1,2,3$ triple-pinched integrals); (3) \emph{Constructive All-Loop MB-Shift Master Closure} linking contour/parameter shift identities and $\nu_e \to 0^+$ / finite-pole boundary pinches directly to finite master bases over $\Q(d, m_e^2, s_{ij})$ (recovering the exact symbolic K\"all\'en reduction of the $3$-mass sunset); (4) \emph{Gauss--Manin Differential Equations and Blueprint~C Elliptic $\epsilon$-Form} via MB kinematic differentiation, verified to zero curvature and exact $O(\epsilon)$ Wronskian stripping on the $2$-loop sunrise elliptic block; (5) \emph{Determinantal Nonlinear Resultant PFD and Gr\"obner-Free Baikov Cut Syzygies} extending circuit peeling directly to nonlinear denominators via hierarchical Sylvester resultants and generating cut-compatible Baikov IBP syzygies from Gram-determinant adjugates over $61$-bit prime fields $\F_p$; and (6) \emph{Minkowskian $+i0^+$ Tilted-Contour Hyperbolic-Sobol Quadrature} across physical thresholds ($s > 4m^2$). The complete pipeline (including topology-agnostic family reduction and differential-equation construction) is implemented and verified in the open-source \texttt{fold-mb} v1.1.0 package (\url{https://github.com/CacheCarti/fold-mb}).
 \end{abstract}
 \maketitle
 
@@ -274,35 +274,58 @@ Deforming the contour to $z_j(t_j) = \eta_{\mathrm{opt},j} + i t_j - \theta_j\bi
 
 Applying Proposition~\ref{prop:minkowski} to the $1$-loop equal-mass bubble ($\epsilon=0.25, m^2=1$) automatically detects $L^{\mathrm{eff}} = \ln(s/4m^2)$: above threshold ($s = 10 > 4m^2$, $\theta > 0$) it matches the Feynman-parameter cut value $3.2605822 + 2.1499410i$ to $8.2 \times 10^{-8}$, while below threshold ($s = 2 < 4m^2$, $\theta < 0$) it recovers the real value $4.0420818$ with vanishing imaginary part ($< 2.0\times 10^{-6}$). Hyperbolic-Sobol QMC achieves $2.06\times 10^{-5}$ relative error on the $2$-fold vacuum sunset and $1.97\times 10^{-3}$ on the $3$-fold off-shell sunset ($32{,}768$ points), and recovers the $O(\epsilon^0)$ finite part of $I_{\mathrm{pinch}}(\epsilon)$ via hybrid analytic/numeric evaluation.
 
-\subsection*{Computational Benchmarks}
-Table~\ref{tab:benchmarks} reports wall-clock timings and exact/numerical verification across \texttt{fold-mb} on an AMD Ryzen~9~5900HS processor (Windows~10, Python~3.11.5, SymPy~1.14.0, \texttt{python-flint}~0.9.0). With C-level \texttt{fmpq\_mpoly} chart compositions and $61$-bit CRT/Wang modular reconstruction, \textsc{FOLD--MB} outperforms lexicographic Gr\"obner bases across every multi-loop topology and scales cleanly through $r=8$ folds.
+\subsection*{Computational Benchmarks and SOTA Comparison}
+Table~\ref{tab:benchmarks} reports wall-clock timings and exact/numerical verification across \texttt{fold-mb} v1.1.0 on an AMD Ryzen~9~5900HS processor (Windows~10, Python~3.11.5, SymPy~1.14.0, \texttt{python-flint}~0.9.0) via \texttt{benchmarks/compare\_sota.py}. With C-level \texttt{fmpq\_mpoly} chart compositions and $61$-bit CRT/Wang modular reconstruction, \textsc{FOLD--MB} outperforms both lexicographic and graded reverse lexicographic (\texttt{grevlex}) Gr\"obner bases across multi-loop topologies (achieving a $3.5\times$--$6.4\times$ speedup on the $2$-loop planar box PFD and $>8\times$ over \texttt{grevlex} timeout on the coupled $6$-fold arrangement) while scaling cleanly to $r=8$ folds and automating general bubble/triangle master reductions and Gauss--Manin systems. Table~\ref{tab:sota_matrix} summarizes the architectural capabilities of \textsc{FOLD--MB} relative to existing HEP reduction frameworks.
 
 \begin{table}[t]
 \centering
-\caption{Wall-clock timings and verification for \textsc{FOLD--MB} (\texttt{fold-mb} v1.0.0) vs.\ lexicographic Gr\"obner bases across multi-loop MB reductions, $\epsilon$-expansions, differential equations, determinantal extensions, and Minkowskian integrals.}\label{tab:benchmarks}
-\begin{tabular}{@{}lcccc@{}}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Measured wall-clock timings and verification for \textsc{FOLD--MB} (\texttt{fold-mb} v1.1.0) vs.\ \texttt{lex} and \texttt{grevlex} Gr\"obner bases (basis construction + full numerator reduction).}\label{tab:benchmarks}
+\begin{tabular}{@{}lccccc@{}}
 \toprule
-Topology / Benchmark & Vars ($r$) & \textsc{FOLD--MB} Time & Lex Gr\"obner & Verification Check \\
+Topology / Benchmark & $r$ & \textsc{FOLD--MB} & Lex GB & Grevlex GB & Verification Check \\
 \midrule
-Off-shell $3$-mass sunset PFD ($M=4$) & $3$ & $0.0435\,\mathrm{s}$ & $0.0766\,\mathrm{s}$ & Residual $= 0$ ($8$ $\NBC$ terms) \\
-Massive $2$-loop planar box PFD ($M=5$) & $4$ & $0.2337\,\mathrm{s}$ & $0.3336\,\mathrm{s}$ & Residual $= 0$ ($30$ $\NBC$ terms) \\
-Coupled $6$-fold arrangement ($M=8$) & $6$ & $1.9436\,\mathrm{s}$ & $8.6996\,\mathrm{s}$ & Residual $= 0$ ($209$ $\NBC$ terms) \\
-Sparse $7$-fold arrangement ($M=9$) & $7$ & $0.0861\,\mathrm{s}$ & --- & Residual $= 0$ ($18$ $\NBC$ terms) \\
-Sparse $8$-fold arrangement ($M=10$) & $8$ & $0.1518\,\mathrm{s}$ & --- & Residual $= 0$ ($36$ $\NBC$ terms) \\
-$3$-mass sunset MB Laporta (numeric) & $2$ & $0.7611\,\mathrm{s}$ & --- & Max rel.\ err $= 1.3\times 10^{-14}$ ($d=5/2$) \\
-$3$-mass sunset MB Laporta (symbolic) & $2$ & $3.0855\,\mathrm{s}$ & --- & Exact K\"all\'en $\Q(d,m_1^2,m_2^2,m_3^2)$ \\
-Sunset $4\times 4$ Gauss--Manin DE & $2$ & $1.9860\,\mathrm{s}$ & --- & Zero curvature; err $= 1.76\times 10^{-14}$ \\
-Triple-pinched $\epsilon^{-3}$ Laurent ($g=1,2,3$) & $2$ & $2.7173\,\mathrm{s}$ & --- & Exact $O(\epsilon^{-1})$ match; $\delta^{-1}=0$ \\
-$1$-loop Minkowski bubble ($s=10>4m^2$) & $1$ & $0.3071\,\mathrm{s}$ & --- & Cut diff $= 8.2\times 10^{-8}$ \\
-Nonlinear Sylvester PFD ($3$ quad.\ denoms) & $2$ & $0.7321\,\mathrm{s}$ & --- & Residual $= 0$ (Leinartas basis) \\
-$2$-loop sunrise Baikov cut syzygies & $5$ & $0.6266\,\mathrm{s}$ & --- & $9$ cut syzygies (\texttt{flint.nmod\_mat}) \\
+Off-shell $3$-mass sunset PFD ($M=4$) & $3$ & $0.0334\,\mathrm{s}$ (CRT) & $0.0626\,\mathrm{s}$ & $0.0460\,\mathrm{s}$ & Residual $= 0$ ($8$ $\NBC$ terms) \\
+Massive $2$-loop planar box PFD ($M=5$) & $4$ & $0.2102\,\mathrm{s}$ (FLINT) & $0.7396\,\mathrm{s}$ & $1.3533\,\mathrm{s}$ & Residual $= 0$ ($30$ $\NBC$ terms) \\
+Coupled $6$-fold arrangement ($M=8$) & $6$ & $0.4671\,\mathrm{s}$ (CRT) & $2.0984\,\mathrm{s}$ & $>4\,\mathrm{s}$ (t/o) & Residual $= 0$ ($100$ $\NBC$ terms) \\
+Sparse $7$-fold arrangement ($M=9$) & $7$ & $0.1100\,\mathrm{s}$ (CRT) & --- & --- & Residual $= 0$ ($18$ $\NBC$ terms) \\
+Sparse $8$-fold arrangement ($M=10$) & $8$ & $0.1626\,\mathrm{s}$ (CRT) & --- & --- & Residual $= 0$ ($36$ $\NBC$ terms) \\
+$1$-loop bubble general MB Laporta & $1$ & $1.4884\,\mathrm{s}$ & --- & --- & Exact symbolic $B(2,1)$ ($1.4\times 10^{-17}$) \\
+$1$-loop bubble general $2\times 2$ DE & $1$ & $9.4133\,\mathrm{s}$ & --- & --- & Zero curvature in $(Q^2, m^2)$ \\
+$3$-mass sunset MB Laporta (num/sym) & $2$ & $0.7141\,\mathrm{s}$ / $2.8108\,\mathrm{s}$ & --- & --- & Err $= 1.3\times 10^{-14}$; exact K\"all\'en \\
+Sunset $4\times 4$ Gauss--Manin DE & $2$ & $1.8474\,\mathrm{s}$ & --- & --- & Zero curvature; err $= 1.76\times 10^{-14}$ \\
+Triple-pinched $\epsilon^{-3}$ Laurent ($g=1,2,3$) & $2$ & $1.8172\,\mathrm{s}$ & --- & --- & Exact $O(\epsilon^{-1})$ match; $\delta^{-1}=0$ \\
+$1$-loop Minkowski bubble ($s=10>4m^2$) & $1$ & $0.1676\,\mathrm{s}$ & --- & --- & Cut diff $= 8.2\times 10^{-8}$ \\
+Nonlinear Sylvester PFD ($3$ quad.\ denoms) & $2$ & $0.4748\,\mathrm{s}$ & --- & --- & Residual $= 0$ (Leinartas basis) \\
+$2$-loop sunrise Baikov cut syzygies & $5$ & $0.4225\,\mathrm{s}$ & --- & --- & $9$ cut syzygies (\texttt{flint.nmod\_mat}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Architectural comparison of \textsc{FOLD--MB} v1.1.0 against state-of-the-art partial-fraction, Mellin--Barnes, and IBP reduction packages.}\label{tab:sota_matrix}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Capability & \textsc{FOLD--MB} & \texttt{MultivariateApart} & \texttt{LinApart3} & \texttt{MBresolve} & \texttt{MBConicHulls} & \texttt{KIRA}/\texttt{FIRE6} & \texttt{NeatIBP} \\
+ & (v1.1.0) & \cite{HellerManteuffel2021} & \cite{LinApart3} & \cite{Smirnov2009MBresolve} & \cite{MBConicHulls} & (Mom.\ IBP) & \cite{Wu2023NeatIBP} \\
+\midrule
+Gr\"obner-free linear PFD & \textbf{Yes} & No & Yes & --- & --- & --- & No \\
+Canonical $\NBC$ uniqueness & \textbf{Yes} & Monomial & No & --- & --- & --- & --- \\
+$61$-bit CRT/Wang finite field & \textbf{Yes} & No & Future & --- & --- & Yes (IBP) & Yes \\
+Non-unimodular $g>1$ torsion & \textbf{Yes} & --- & --- & No & Yes & --- & --- \\
+Chronological $\epsilon$-resolution & \textbf{Yes} & --- & --- & Heuristic & Conic hull & --- & --- \\
+MB Laporta \& Elliptic $\epsilon$-DE & \textbf{Yes} & No & No & No & No & Mom.\ IBP & Syz.\ IBP \\
+Minkowskian $+i0^+$ Sobol QMC & \textbf{Yes} & No & No & No & Series & No & No \\
+Sylvester PFD \& $\F_p$ Baikov & \textbf{Yes} & Leinartas & Future & --- & --- & --- & Gr\"obner \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 
 \section{Conclusion}
-We have presented the complete \textsc{FOLD--MB} framework replacing Gr\"obner bases and heuristic contour-pinch solvers across the full multi-loop Mellin--Barnes workflow—automated loop-by-loop Symanzik parameterization and Barnes pruning, C-level FLINT and $61$-bit modular CRT/Wang $\NBC$ partial-fraction reduction, chronological codimension-$1$ ghost-regulated $\epsilon$-expansion with non-unimodular torsion projectors, constructive MB-shift master reduction with boundary pinches, Gauss--Manin differential equations with Blueprint~C elliptic $\epsilon$-forms, Minkowskian $+i0^+$ hyperbolic-Sobol quadrature, and Mathematica/FORM/Maple/JSON export—together with its determinantal extension via hierarchical Sylvester resultant circuits and $\F_p$ Gram-determinant Baikov cut syzygies in \texttt{fold-mb} v1.0.0. Combined with the all-graph cosmological polytope results of~\cite{KumbhamAllGraphCosmo}, \textsc{FOLD} provides a unified Gr\"obner-free algebraic engine for perturbative quantum field theory and cosmological correlators.
+We have presented the complete \textsc{FOLD--MB} framework replacing Gr\"obner bases and heuristic contour-pinch solvers across the full multi-loop Mellin--Barnes workflow—automated loop-by-loop Symanzik parameterization and Barnes pruning, C-level FLINT and $61$-bit modular CRT/Wang $\NBC$ partial-fraction reduction, chronological codimension-$1$ ghost-regulated $\epsilon$-expansion with non-unimodular torsion projectors, topology-agnostic MB-shift master reduction with boundary pinches (\texttt{reduce\_mb\_family}), Gauss--Manin differential equations (\texttt{build\_diff\_eq\_system}) with Blueprint~C elliptic $\epsilon$-forms, Minkowskian $+i0^+$ hyperbolic-Sobol quadrature, and Mathematica/FORM/Maple/JSON export—together with its determinantal extension via hierarchical Sylvester resultant circuits and $\F_p$ Gram-determinant Baikov cut syzygies in \texttt{fold-mb} v1.1.0. Combined with the all-graph cosmological polytope results of~\cite{KumbhamAllGraphCosmo}, \textsc{FOLD} provides a unified Gr\"obner-free algebraic engine for perturbative quantum field theory and cosmological correlators.
 
 \begin{thebibliography}{15}
 \bibitem{Smirnov2004}

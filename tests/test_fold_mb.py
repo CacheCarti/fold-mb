@@ -952,3 +952,60 @@ def test_exporters_mathematica_form_maple_json():
   assert "connections" in json.loads(export_diff_eq(a_dict, masters, fmt="json"))
 
 
+def test_general_mb_laporta_and_diff_eq_bubble_triangle():
+  """Verify topology-agnostic reduce_mb_family and build_diff_eq_system on bubble & triangle."""
+  from scipy import integrate
+  from fold_mb.diff_eq import build_diff_eq_system, verify_connection_flatness
+  from fold_mb.laporta import reduce_mb_family
+
+  k1, p, p1, p2, Q2, s, m2, d, nu1, nu2, nu3 = sp.symbols(
+      "k1 p p1 p2 Q2 s m2 d nu1 nu2 nu3"
+  )
+
+  # 1. 1-loop equal-mass bubble reduction + multi-variable (Q2, m2) Gauss-Manin DE
+  red_bub, mas_bub, *_ = reduce_mb_family(
+      (k1,), [(k1, m2, nu1), (k1 + p, m2, nu2)], d,
+      kin_subs={p**2: Q2}, targets=[("J", 2, 1)], max_extra_dots=0,
+  )
+  assert mas_bub == [("J", 1, 1), ("J", 1, 0)]
+  assert sp.simplify(red_bub[("J", 2, 1)][("J", 1, 1)] - (3 - d) / (Q2 + 4 * m2)) == 0
+  assert sp.simplify(red_bub[("J", 2, 1)][("J", 1, 0)] - (2 - d) / (2 * m2 * (Q2 + 4 * m2))) == 0
+
+  A_bub, mas_de, kvars, _ = build_diff_eq_system(
+      (k1,), [(k1, m2, nu1), (k1 + p, m2, nu2)], d, (Q2, m2),
+      kin_subs={p**2: Q2}, max_extra_dots=0,
+  )
+  assert mas_de == [("J", 1, 1), ("J", 1, 0)]
+  flat_bub = verify_connection_flatness(A_bub, kvars)
+  assert all(x == 0 for x in flat_bub[(Q2, m2)])
+
+  # 2. 1-loop equal-mass triangle (p1^2 = p2^2 = 0, (p1+p2)^2 = s) reduction verified at d=5/2
+  red_tri, mas_tri, *_ = reduce_mb_family(
+      (k1,), [(k1, m2, nu1), (k1 + p1, m2, nu2), (k1 + p1 + p2, m2, nu3)], d,
+      kin_subs={p1**2: 0, p2**2: 0, p1 * p2: s / 2}, targets=[("J", 2, 1, 1)], max_extra_dots=0,
+  )
+  assert ("J", 1, 0, 1) in mas_tri and ("J", 1, 0, 0) in mas_tri
+  dv, s_v, m_v = 2.5, 3.0, 1.7
+
+  def T_feyn(n1, n2, n3):
+    if n2 == 0 and n3 == 0:
+      return float(sp.gamma(n1 - dv / 2) / sp.gamma(n1)) * (m_v ** (dv / 2 - n1))
+    if n2 == 0:
+      return float(sp.gamma(n1 + n3 - dv / 2) / (sp.gamma(n1) * sp.gamma(n3))) * integrate.quad(
+          lambda x: (x ** (n1 - 1)) * ((1 - x) ** (n3 - 1)) * ((x * (1 - x) * s_v + m_v) ** (dv / 2 - n1 - n3)),
+          0, 1,
+      )[0]
+    nu_t = n1 + n2 + n3
+    return float(sp.gamma(nu_t - dv / 2) / (sp.gamma(n1) * sp.gamma(n2) * sp.gamma(n3))) * integrate.dblquad(
+        lambda y, x: (x ** (n1 - 1)) * (y ** (n2 - 1)) * ((1 - x - y) ** (n3 - 1)) * ((x * (1 - x - y) * s_v + m_v) ** (dv / 2 - nu_t)),
+        0, 1, 0, lambda x: 1 - x,
+    )[0]
+
+  rhs_val = sum(
+      float(c.subs({d: dv, s: s_v, m2: m_v})) * T_feyn(*m[1:])
+      for m, c in red_tri[("J", 2, 1, 1)].items()
+  )
+  assert abs(T_feyn(2, 1, 1) - rhs_val) < 1e-14
+
+
+
