@@ -1,0 +1,253 @@
+\documentclass[11pt,reqno]{amsart}
+\usepackage{amsmath,amssymb,amsthm,booktabs,hyperref}
+\usepackage[margin=1in]{geometry}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{example}[theorem]{Example}
+
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\K}{\mathbb{K}}
+\newcommand{\NBC}{\mathcal{NBC}}
+\newcommand{\adj}{\operatorname{adj}}
+\newcommand{\Res}{\operatorname{Res}}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\rref}{\operatorname{RREF}}
+
+\title[Pushing the Gr\"obner-Free Frontier in Perturbative QFT via FOLD]{Pushing the Gr\"obner-Free Frontier in Perturbative QFT: Direct $\mathcal{NBC}$ Black-Box Reconstruction, Stratified Nonlinear Partial Fractions, and Finite-Field Baikov Spanning-Cut Reduction via FOLD}
+\author{Manish Kumbham}
+\address{Stern School of Business, New York University, New York, NY 10012}
+\email{mk9654@stern.nyu.edu}
+\date{December 2026}
+
+\begin{document}
+\begin{abstract}
+While general ideal membership for unstructured nonlinear polynomial ideals is EXPSPACE-complete, algebraic bottlenecks in perturbative quantum field theory (QFT) and cosmology arise from highly structured ideals: affine hyperplane arrangements, quadratic propagator denominators, and Baikov Gram determinants $B(z) = \det G(z)$. Extending the Finite Orbit-Lattice Decomposition (\textsc{FOLD--MB}) engine to v1.2.0, we establish four Gr\"obner-free algorithms powered by C-level $61$-bit modular linear algebra (\texttt{flint.nmod\_mat.rref}), Chinese Remainder Theorem (CRT), and Wang rational reconstruction:
+(1) \emph{Hybrid Flat-Jet Extraction and Pure-Integer Symbolic-Support Pass~1}, isolating simple $0$-dimensional flats ($|F|=r$) for $1\times 1$ residue evaluation while discovering all terminal No-Broken-Circuit ($\NBC$) exponent tuples and canonical complementary coordinates $C(I)$ with zero polynomial arithmetic;
+(2) \emph{Direct Canonical $\NBC$-Basis Black-Box Reconstruction over $\F_p$}, coupling $1$D random-line Thiele rational interpolation to auto-detect pole multiplicities $\mathbf{m}$ and numerator degree $\deg P$, freezing simple-flat scalars up front, and fitting unknown rational IBP coefficients directly in the canonical $\NBC(\widehat{\mathcal{A}})$ basis (reconstructing a $3$-variable, $6$-hyperplane central-plus-affine benchmark in $15$ Thiele + $62$ $\F_p$ probes in $0.20\,\mathrm{s}$ with exact symbolic residual $0$);
+(3) \emph{Canonical $\F_p$ RREF Baikov Spanning-Cut Syzygies and Multi-Loop Laporta Reduction}, locking pivot and free columns identically across $61$-bit primes to lift cut-compatible Gram-adjugate syzygies ($z_e \mid \phi_e$) and solve dimension-shift-free Baikov IBP systems over $\Q$ (generating $33$ exact cut syzygies on the $2$-loop $3$-mass on-shell sunrise in $3.61\,\mathrm{s}$, and $32$ cut syzygies on the $2$-loop massless planar double box in $9.09\,\mathrm{s}$—automatically discovering its $2$ canonical maximal-cut masters and reducing all higher-rank ISP numerators in $2.50\,\mathrm{s}$); and
+(4) \emph{Three-Tier Stratified Nonlinear Partial Fractions} (Linear $\NBC$ $\to$ Spurious-Pole-Free $\F_p$ Nullstellensatz $\sum A_i D_i = 1$ $\to$ Irreducible-Factored Adjugate Sylvester), eliminating spurious resultant blowup whenever $1 \in \langle D_i \rangle$ (peeling three irreducible quadratics with multiplicities $(2,1,1)$ with zero spurious poles in $0.010\,\mathrm{s}$). All algorithms are implemented and verified in \texttt{fold-mb} v1.2.0 (\url{https://github.com/CacheCarti/fold-mb}).
+\end{abstract}
+\maketitle
+
+\section{Introduction: The EXPSPACE Wall vs.\ the Structured QFT Ceiling}
+In precision multi-loop scattering amplitudes and cosmological correlators, Buchberger's algorithm and its modern variants ($F_4$, $F_5$, \texttt{slimgb}) have historically served as the default engine for three distinct algebraic bottlenecks: (i) multivariate partial-fraction decomposition (PFD) of rational IBP coefficients~\cite{HellerManteuffel2021,deKorteYu2026}, (ii) functional reconstruction of unfactored rational functions from finite-field probes~\cite{Peraro2019FiniteFlow,Klappert2020FireFly}, and (iii) computing dimension-shift-free integration-by-parts (IBP) syzygies on Baikov Gram determinants~\cite{LarsenZhang2016,Bohm2018,Wu2023NeatIBP}.
+
+It is essential to separate the hard worst-case complexity wall from the practical physics ceiling:
+\begin{itemize}
+\item \emph{Unstructured Nonlinear Ideals (EXPSPACE Wall):} General ideal membership and Gr\"obner basis construction for arbitrary unstructured nonlinear ideals are EXPSPACE-complete; no matroid or linear-algebraic scheme replaces $F_4/F_5$ on arbitrary unstructured varieties.
+\item \emph{Structured Perturbative QFT Ideals ($\sim 85$--$90\%$ Achievable Ceiling):} Multi-loop Feynman integrals and cosmological correlators generate ideals with rigid combinatorial and determinantal structure—affine hyperplane arrangements, quadratic propagator polynomials, and Gram-matrix determinants $B(z) = \det G(z)$ satisfying Jacobi's adjugate identity.
+\end{itemize}
+
+In our companion work~\cite{KumbhamFOLDMB}, the \textsc{FOLD--MB} framework resolved linear-denominator Mellin--Barnes (MB) arrangements via canonical $\NBC$ circuit peeling, chronological ghost-regulated $\epsilon$-resolution, MB-shift master reduction, and Blueprint~C elliptic $\epsilon$-forms. Three frontier bottlenecks remained open: (1) reconstructing black-box $\F_p$ IBP oracles directly in canonical $\NBC$ partial-fraction form without intermediate unfactored polynomial blowup; (2) eliminating spurious resultant factors in nonlinear partial fractions; and (3) lifting Baikov spanning-cut syzygies and Laporta reductions on frontier $2$-loop $4$-point topologies (such as the $9$-variable massless planar double box) purely via canonical multi-prime $\F_p$ RREF. This paper resolves all three frontiers in \texttt{fold-mb} v1.2.0.
+
+\section{Hybrid Flat-Jet Extraction and Pure-Integer Symbolic-Support Pass~1}\label{sec:step1}
+Let $\mathcal{A} = \{H_1,\dots,H_M\}$ be an affine hyperplane arrangement in $\K^r$ ($H_i(z) = n_i\cdot z + c_i$, $n_i \in \Z^r$) ordered $H_1 \prec \cdots \prec H_M \prec H_\infty$, with homogenized arrangement $\widehat{\mathcal{A}}$.
+
+\begin{theorem}[Flat-Jet Simple-Flat Extraction and Canonical Completion]\label{thm:step1}
+Let $R(z) = P(z)/\prod_{i=1}^M H_i(z)^{m_i}$ with $m = (m_1,\dots,m_M) \in \Z_{\ge 0}^M$.
+\begin{enumerate}
+\item \emph{Pure-integer support discovery (\texttt{symbolic\_support\_pass1}):} Applying Move~B ($\Delta_C \neq 0$, decrementing one $m_i$ for $i\in C$) and Move~C ($\Delta_C = 0$, transferring one power from $j\in C\setminus\{i_{\max}\}$ to $i_{\max}$) strictly on integer tuples $m \in \Z_{\ge 0}^M$ with zero polynomial arithmetic terminates finitely on the exact set $\mathcal{T}(\mathcal{A}, m)$ of reachable terminal $\NBC$ exponent tuples, capturing all central-flat multiplicity boosts ($m_{i_{\max}} > 1$ from squarefree inputs).
+\item \emph{$O(1)$ canonical complementary coordinates:} For every $\NBC$ support $I \subseteq \{1,\dots,M\}$ of size $k \le r$, let $P_{\mathrm{rev}}(I)$ be the pivot columns of the column-reversed normal matrix $N_I[:,::-1]$ under $\rref$. Then $C(I) := \{0,\dots,r-1\} \setminus \{r-1-p : p \in P_{\mathrm{rev}}(I)\}$ is the lexicographically first $(r-k)$-tuple of coordinates completing $(H_{i_1},\dots,H_{i_k})$ to a full-rank affine chart on $\K^r$, yielding unique reduced numerators $Q_{I,\mathbf{a}} \in \K[z_j : j \in C(I)]$ ($\deg_{H_i}(Q_{I,\mathbf{a}}) = 0$ for all $i\in I$).
+\item \emph{Flat-Jet fast path (\texttt{flat\_jet\_simple\_coefficients}):} When $m = (1,\dots,1)$, every $0$-dimensional intersection point $p_F = \bigcap_{i\in F}\{H_i = 0\}$ is either \emph{simple} ($|F|=r$) or \emph{degenerate} ($|F|>r$). On every simple flat $F$, the exact scalar $\NBC$ coefficient is obtained directly by a single $1\times 1$ evaluation with zero circuit peeling:
+\begin{equation}\label{eq:flat_jet}
+c_F = \frac{P(p_F)}{\prod_{\ell \notin F} H_\ell(p_F)}.
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Part~(1) follows from lexicographic descent of $\Phi(m) = \bigl(\sum m_i, \sum (M-i)m_i\bigr)$ on $\Z_{\ge 0}^2$~\cite{KumbhamFOLDMB}; because the branching rule depends only on the support bitmask of $m$ and the fixed matroid circuits of $\widehat{\mathcal{A}}$, integer-tuple exploration enumerates $\mathcal{T}(\mathcal{A}, m)$ exactly without evaluating rational coefficients. For Part~(2), column-reversing $N_I$ maps the lexicographically first independent complementary columns to the non-pivot columns of $N_I[:,::-1]$, so stacking standard basis rows $\{e_j : j\in C(I)\}$ beneath $N_I$ yields an invertible $r\times r$ matrix in a single $\rref$ call (avoiding $\binom{r}{r-k}$ subset searches). For Part~(3), multiplying $R(z) = \sum_{(I,\mathbf{a})} Q_{I,\mathbf{a}}/\prod_{i\in I} H_i^{a_i}$ by $\prod_{i\in F} H_i(z)$ and evaluating at $z = p_F$ annihilates every term with $I \neq F$ (since $|F|=r$ implies $H_\ell(p_F) \neq 0$ for all $\ell \notin F$, and no higher-multiplicity term can be supported on a simple flat), yielding~\eqref{eq:flat_jet}.
+\end{proof}
+
+
+\section{Direct Canonical $\NBC$-Basis Black-Box Reconstruction over $\F_p$}\label{sec:step2}
+In modern amplitude workflows (\texttt{FiniteFlow}~\cite{Peraro2019FiniteFlow}, \texttt{FireFly}~\cite{Klappert2020FireFly}), an unknown rational coefficient $f(x) = P(x)/\prod_{i=1}^M H_i(x)^{m_i} \in \Q(x_1,\dots,x_r)$ is available only through a black-box modular evaluation oracle $\mathcal{O}_p: \F_p^r \to \F_p$. Standard pipelines reconstruct the unfactored multivariate polynomial $P(x)$ (often $10^5$--$10^7$ terms) and run post-hoc PFD. We bypass intermediate unfactored reconstruction entirely by fitting $f(x)$ directly in the canonical $\NBC(\widehat{\mathcal{A}})$ basis.
+
+\begin{theorem}[Complete $\NBC$ Ansatz and Thiele-Automated Black-Box Reconstruction]\label{thm:step2}
+Let $\mathcal{O}_p$ evaluate $f(x) = P(x)/\prod_{i=1}^M H_i(x)^{m_i}$ over $61$-bit primes $p \in \mathcal{P}_{61}$.
+\begin{enumerate}
+\item \emph{$1$D random-line Thiele auto-detection (\texttt{thiele\_detect\_degrees\_modp}):} Evaluating $t \mapsto \mathcal{O}_p(x_0 + t v)$ along a generic line in $\F_p^r$ ($n_i\cdot v \not\equiv 0$, distinct roots $t_i = -H_i(x_0)/(n_i\cdot v) \bmod p$) and folding Thiele's continued fraction into $N(t)/D(t) \in \F_p(t)$ recovers the exact denominator multiplicities $m_i = \ord_{t=t_i} D(t)$ and numerator degree $\deg P = \deg N - \max(0, \deg D - \sum_i m_i)$ without prior knowledge.
+\item \emph{Exact ansatz completeness (\texttt{build\_nbc\_ansatz\_basis}):} Let $\mathcal{T}(\mathcal{A}, m)$ be the terminal exponent set from Theorem~\ref{thm:step1}(1). The finite canonical basis
+\begin{equation}\label{eq:nbc_ansatz}
+\mathcal{B}(\mathcal{A}, m, \deg P) := \bigcup_{\mathbf{a}\in \mathcal{T}(\mathcal{A},m)} \left\{ \frac{x_{C(I')}^{\boldsymbol{\beta}}}{\prod_{i\in I'} H_i(x)^{a'_i}} \;:\; \mathbf{0}\le \mathbf{a}' \le \mathbf{a},\;\; \Delta := \sum_i (a_i - a'_i) \le \deg P,\;\; |\boldsymbol{\beta}| \le \deg P - \Delta \right\}
+\end{equation}
+spans every canonical $\NBC$ decomposition of $P(x)/\prod_i H_i(x)^{m_i}$, capturing both central-flat multiplicity boosts ($\Delta_C = 0$) and lower-rank numerator cancellations ($|I'| < r$).
+\item \emph{Simple-flat freezing and C-level $\F_p$ reconstruction (\texttt{reconstruct\_nbc\_blackbox}):} Freezing known simple-flat scalar coefficients $c_F$ from~\eqref{eq:flat_jet} up front reduces the unknown count by $|\mathcal{F}_{\mathrm{simple}}|$; evaluating $\mathcal{O}_p$ at $|\mathcal{B}_{\mathrm{free}}|+2$ generic points, solving via \texttt{flint.nmod\_mat.rref}, lifting via CRT + Wang reconstruction, and certifying against an independent $61$-bit prime $p_{\mathrm{ver}}$ recovers the exact $\Q$-coefficients.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Along a generic line $x_0 + t v$, $H_i(x_0 + t v) = (n_i\cdot v)(t - t_i)$ has distinct roots $t_i$ over $\F_p$ (with probability $1 - O(M^2/p)$), so $\ord_{t=t_i} D(t) = m_i$ unless $H_i \mid P$, in which case $m_i$ equals the reduced pole order. For Part~(2), Pass~1 expresses $1/\prod H_i^{m_i}$ solely over $\mathbf{a} \in \mathcal{T}(\mathcal{A},m)$; in Pass~2, expanding $P(x)$ of degree $\deg P$ in the canonical chart $(U_I, x_{C(I)})$ cancels $\Delta = \sum(a_i - a'_i) \le \deg P$ powers of $U_i = H_i$ while leaving complementary monomials $x_{C(I')}^{\boldsymbol{\beta}}$ of degree $\le \deg P - \Delta$, so every nonzero canonical term lies in~\eqref{eq:nbc_ansatz}. By Orlik--Terao linear independence~\cite{OrlikTerao1992}, the basis elements in~\eqref{eq:nbc_ansatz} are linearly independent over $\Q$ (and over $\F_p$ for all but finitely many primes), so the evaluation matrix has full column rank and yields the unique canonical $\NBC$ decomposition.
+\end{proof}
+
+\begin{example}[Central-Plus-Affine $3$-Variable Benchmark]
+On $H_0=x_1, H_1=x_2, H_2=x_1+x_2$ (central circuit $\Delta_C=0$, boosting $H_2 \mapsto H_2^2$) and $H_3=x_3, H_4=x_1+x_3-1, H_5=x_2+x_3-2$ with $P = 3x_1^2 - 5x_2 x_3 + 7x_1 - 11$, Theorem~\ref{thm:step1} isolates $8$ simple flats and $3$ degenerate flats in $0.0425\,\mathrm{s}$. Theorem~\ref{thm:step2} auto-detects $m=(1,1,1,1,1,1)$ and $\deg P = 2$ in $15$ Thiele probes, freezes the $8$ simple flats, and reconstructs all $20$ nonzero canonical $\NBC$ terms in $62$ $\F_p$ probes ($0.2027\,\mathrm{s}$ total) with exact symbolic residual $0$.
+\end{example}
+
+
+\section{Canonical $\F_p$ RREF Baikov Spanning-Cut Syzygies and Multi-Loop Laporta}\label{sec:step3}
+In the Baikov representation of an $L$-loop Feynman integral with $E$ independent external momenta ($K = L+E$, $n = \frac{L(L+1)}{2} + LE$ scalar products $z_1,\dots,z_n$, $\gamma = (d - K - 1)/2$),
+\begin{equation}
+I(\nu_1,\dots,\nu_n; d) = C_G(d) \int \frac{dz_1\cdots dz_n}{z_1^{\nu_1}\cdots z_n^{\nu_n}}\, B(z)^\gamma, \qquad B(z) = \det G(z),
+\end{equation}
+dimension-shift-free IBP relations on a spanning cut $S_{\mathrm{cut}} \subseteq \{1,\dots,n\}$ arise from polynomial syzygies $\sum_{a=1}^n \phi_a(z)\,\partial_{z_a} B + \phi_0(z)\,B = 0$ satisfying $z_e \mid \phi_e(z)$ ($e\in S_{\mathrm{cut}}$)~\cite{LarsenZhang2016,Bohm2018}.
+
+\begin{theorem}[Canonical Multi-Prime $\F_p$ RREF Baikov Spanning-Cut Reduction]\label{thm:step3}
+Let $\{\psi^{(I,J)}(z)\}_{1\le I\le L,\, 1\le J\le K}$ be the exact degree-$1$ Gram-determinant tangent generators obtained from $G\adj(G) = B I_K$ and Jacobi's formula $\partial_{z_a} B = \Tr[\adj(G)\,\partial_{z_a} G]$~\cite{KumbhamFOLDMB}.
+\begin{enumerate}
+\item \emph{Pivot-locked $\F_p$ RREF syzygy lifting (\texttt{generate\_baikov\_cut\_syzygies}):} Contracting $\psi^{(I,J)}$ with multipliers $P_{IJ}(z)$ up to degree $D_{\max}$ turns the cut-divisibility conditions $\phi_e(z)|_{z_e=0} \equiv 0$ ($e\in S_{\mathrm{cut}}$) into a sparse linear system $M_{\mathrm{cut}} c = 0$. Computing the canonical $\rref$ nullspace via \texttt{flint.nmod\_mat.rref} locks identical pivot and free columns across $61$-bit primes $p_s$, enabling entry-by-entry CRT + Wang rational reconstruction of exact $\Q$-syzygies without Gr\"obner module bases.
+\item \emph{Finite-field spanning-cut Laporta (\texttt{solve\_baikov\_spanning\_cut\_laporta}):} Each cut syzygy $(\phi, \phi_0)$ generates exact dimension-shift-free Baikov IBP identities
+\begin{equation}\label{eq:baikov_ibp}
+\sum_{a=1}^n \left(\partial_{z_a}\phi_a - \nu_a \frac{\phi_a}{z_a}\right) - \gamma\,\phi_0(z) = 0 \;\Longrightarrow\; \sum_{\alpha} c_\alpha\, I(\nu - \alpha; d) = 0,
+\end{equation}
+where all terms with $\nu_e - \alpha_e \le 0$ ($e\in S_{\mathrm{cut}}$) vanish identically on the cut. Ordering integrals by Laporta complexity and running \texttt{flint.nmod\_mat.rref} + CRT/Wang directly identifies all spanning-cut master integrals (free columns) and lifts exact rational reductions over $\Q$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Because every prime $p_s$ not dividing the leading pivot minors of $M_{\mathrm{cut}}$ produces the identical pivot/free column partition $(P, F)$ in canonical $\rref$, the reduced nullspace basis vectors $v^{(f)}$ ($f\in F$, with $v^{(f)}_{f'} = \delta_{f f'}$ and $v^{(f)}_{p_i} = -R_{i,f}$) are canonical invariants of $\ker_\Q(M_{\mathrm{cut}})$ and lift entry-by-entry via CRT + Wang reconstruction. Integrating $\sum_a \partial_{z_a}(\phi_a z^{-\nu} B^\gamma) = 0$ and substituting $\sum_a \phi_a \partial_{z_a} B / B = -\phi_0$ yields~\eqref{eq:baikov_ibp}; since $z_e \mid \phi_e$ for $e\in S_{\mathrm{cut}}$, $\phi_e/z_e$ is polynomial and never raises $\nu_e$, while any monomial shifting $\nu_e \le 0$ has zero residue on the cut $z_e = 0$.
+\end{proof}
+
+\begin{example}[Frontier $2$-Loop $3$-Mass Sunrise and $2$-Loop Massless Planar Double Box]
+Applying Theorem~\ref{thm:step3} in \texttt{fold-mb} v1.2.0:
+\begin{itemize}
+\item \emph{$2$-loop $3$-mass on-shell sunrise} ($L=2, E=1, n=5$ Baikov variables, $s=11, m_1^2=2, m_2^2=3, m_3^2=5$, maximal cut $S_{\mathrm{cut}}=\{1,2,3\}$): $D_{\max}=1$ yields $1$ exact cut syzygy in $0.25\,\mathrm{s}$; $D_{\max}=2$ yields $33$ exact cut syzygies over $\Q$ in $3.61\,\mathrm{s}$ (all $33$ verified symbolically).
+\item \emph{$2$-loop massless planar double box} ($L=2, E=3, K=5, n=9$ Baikov variables: $7$ propagators $z_1,\dots,z_7$ + $2$ ISPs $z_8, z_9$, $s=11, t=-3, d=17/4$, maximal cut $S_{\mathrm{cut}}=\{1,\dots,7\}$): at $D_{\max}=2$, \texttt{flint.nmod\_mat.rref} + CRT/Wang generates $32$ exact cut syzygies in $9.09\,\mathrm{s}$ and solves the spanning-cut Laporta system in $2.50\,\mathrm{s}$, automatically identifying the $2$ canonical maximal-cut masters $M_1 = I(1,1,1,1,1,1,1,-1,0)$ and $M_2 = I(1,1,1,1,1,1,1,0,0)$ and reducing all higher-rank ISP numerators over $\Q$:
+\begin{align}
+I(1,1,1,1,1,1,1,0,-1) &= M_1, \\
+I(1,1,1,1,1,1,1,-2,0) &= -\tfrac{57}{10}\,M_1 - \tfrac{33}{10}\,M_2, \\
+I(1,1,1,1,1,1,1,-1,-1) &= -\tfrac{33}{2}\,M_1 - \tfrac{33}{2}\,M_2.
+\end{align}
+\end{itemize}
+\end{example}
+
+
+\section{Three-Tier Stratified Nonlinear Partial-Fraction Decomposition}\label{sec:step4}
+Blind hierarchical Sylvester resultant peeling~\cite{KumbhamFOLDMB} guarantees finite termination on triangular Leinartas bases, but introduces high-degree spurious resultant denominators $\Res_{x_k}(D_i,D_j)$ even when the nonlinear denominators $\{D_1,\dots,D_k\}$ have an empty common zero locus over $\C$. We eliminate spurious-pole explosion via a three-tier stratified architecture (\texttt{stratified\_nonlinear\_pfd}) supporting arbitrary multiplicities $m \in \Z_{\ge 0}^M$.
+
+\begin{theorem}[Three-Tier Stratified Nonlinear PFD and Zero Spurious-Pole Guarantee]\label{thm:step4}
+Let $R(x) = P(x)/\prod_{i=1}^M D_i(x)^{m_i}$ with irreducible $D_i \in \Q[x_1,\dots,x_r]$ and $m_i \in \Z_{\ge 0}$.
+\begin{enumerate}
+\item \emph{Tier~1 (Linear $\NBC$ Strip):} Whenever the active affine-linear subset $\{D_i : \deg D_i \le 1\}$ contains a linear circuit, apply \texttt{fold\_mb\_nbc\_reduce} first to peel linear factors onto canonical $\NBC$ bases without touching nonlinear denominators.
+\item \emph{Tier~2 (Spurious-Pole-Free $\F_p$ Nullstellensatz Peel, \texttt{nullstellensatz\_peel\_modp}):} Whenever $|S(m)| > r$ and $V_\C(D_i : i\in S(m)) = \emptyset$, Hilbert's Nullstellensatz guarantees $1 \in \langle D_i : i\in S(m)\rangle$. For increasing degree $D = 0,1,\dots,D_{\max}$, solving the Macaulay linear system $\sum_{i\in S(m)} A_i(x) D_i(x) = 1$ via canonical \texttt{flint.nmod\_mat.rref} (setting all free columns to $0$) and lifting over $\Q$ via CRT + Wang splits
+\begin{equation}\label{eq:null_peel}
+\prod_{i\in S(m)} D_i(x)^{-m_i} = \sum_{j\in S(m)} A_j(x)\, D_j(x)^{-(m_j-1)} \prod_{i\neq j} D_i(x)^{-m_i},
+\end{equation}
+strictly decreasing $\sum m_i$ by $1$ with \emph{zero spurious denominators}.
+\item \emph{Tier~3 (Jacobian Leinartas Termination and Adjugate Sylvester Fallback):} Whenever $|S(m)| \le r$ and the Jacobian matrix $(\partial D_i / \partial x_j)$ has full rank $|S(m)|$, $\{D_i : i\in S(m)\}$ is already algebraically independent (terminating without unnecessary peels). Otherwise, if Tier~2 returns \texttt{None} (intersecting variety), \texttt{adjugate\_sylvester\_peel} computes pure-polynomial cofactors $A_1 D_1 + A_2 D_2 = \Res_{x_k}(D_1,D_2)$ via the last column of $\adj(\mathcal{S}_{x_k}(D_1,D_2)^T)$ (zero rational divisions) and factors $\Res_{x_k}$ into coprime irreducibles before recursing along $x_1 \succ \cdots \succ x_r$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Tier~1 strictly lowers linear multiplicity or potential $\Phi(m)$ without adding nonlinear denominators. Tier~2 strictly lowers $\sum m_i$ by $1$ via~\eqref{eq:null_peel} without introducing any new denominator factor, and canonical $\rref$ (setting free columns to $0$) guarantees identical coefficient lifting across primes. When $|S(m)| \le r$, full rank of $(\partial D_i/\partial x_j)$ certifies algebraic independence over $\Q$ (a Leinartas basis~\cite{HellerManteuffel2021}). When Tier~3 fires, Cramer's rule on $\mathcal{S}_{x_k}^T$ satisfies $\mathcal{S}_{x_k}^T \adj(\mathcal{S}_{x_k}^T)_{:,N} = \det(\mathcal{S}_{x_k}) e_N$, giving pure-polynomial cofactors $A_1, A_2$ with $A_1 D_1 + A_2 D_2 = \Res_{x_k}(D_1,D_2)$ strictly at leading levels $> k$, guaranteeing cycle-free termination.
+\end{proof}
+
+\begin{example}[Spurious-Pole-Free Nonlinear PFD and Intersecting Fallback]
+For three irreducible quadratics $D_1 = x^2 - y - 1$, $D_2 = xy - 2$, and $D_3 = y^2 + x - 3$ with multiplicities $m = (2,1,1)$:
+\begin{itemize}
+\item Tier~2 converges at $\deg A_i = 2$ in $0.0102\,\mathrm{s}$ via \texttt{flint.nmod\_mat.rref} + CRT/Wang, yielding $A_1 = \frac{3}{4}y^2 + \frac{3}{4}y - 1$, $A_2 = -\frac{3}{4}xy - \frac{3}{4}x - y - \frac{9}{4}$, and $A_3 = x + \frac{3}{4}y + \frac{3}{2}$, and \texttt{stratified\_nonlinear\_pfd} completes $1/(D_1^2 D_2 D_3)$ with \emph{zero spurious denominators} and exact symbolic residual $0$.
+\item On the intersecting pair $(D_1, D_2)$, Tier~2 correctly returns \texttt{None} ($V_\C(D_1,D_2)\neq\emptyset$) and Tier~3 peels via adjugate Sylvester to the irreducible resultant $\Res_x(D_1,D_2) = -y^3 - y^2 + 4$ with exact identity residual $0$.
+\end{itemize}
+\end{example}
+
+
+\section{Computational Benchmarks, Scaling Ladder, and SOTA Positioning}\label{sec:benchmarks}
+Table~\ref{tab:frontier_bench} reports wall-clock timings and exact symbolic/numerical verification across all frontier algorithms in \texttt{fold-mb} v1.2.0 on an AMD Ryzen~9~5900HS processor (Windows~10, Python~3.11.5, SymPy~1.14.0, \texttt{python-flint}~0.9.0). In addition to Steps~1--4 and Step~C, upgrading Pass~1 in \texttt{fold\_mb/nbc\_pfd.py} to pure bitmask/\texttt{Fraction} peeling with $O(1)$ FLINT nullspace circuit discovery enables sub-second reduction of a $29$-hyperplane, $6$-variable LHC-scale arrangement ($0.61\,\mathrm{s}$) and smooth multi-parameter scaling through $r=10$ coupled folds ($6.98\,\mathrm{s}$).
+
+\begin{table}[t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Measured wall-clock timings and verification for \texttt{fold-mb} v1.2.0 frontier algorithms powered by C-level \texttt{flint.nmod\_mat.rref} and $61$-bit CRT/Wang reconstruction.}\label{tab:frontier_bench}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Frontier Benchmark & Problem Size & Wall Time & Exact Verification \\
+\midrule
+Step~1: Flat-Jet simple-flat extraction & $r=3, M=6$ (central) & $0.0425\,\mathrm{s}$ & $8$ simple / $3$ degenerate flats \\
+Step~2: Direct $\NBC$ black-box reconstruction & $r=3, M=6, \deg P=2$ & $0.2027\,\mathrm{s}$ & $15$ Thiele + $62$ $\F_p$ probes; res $=0$ \\
+Step~3: $2$-loop $3$-mass sunrise syzygies ($D_{\max}=1$) & $L=2, n=5, |S_{\mathrm{cut}}|=3$ & $0.2485\,\mathrm{s}$ & $1$ exact $\Q$-syzygy (\texttt{nmod\_rref}) \\
+Step~3: $2$-loop $3$-mass sunrise syzygies ($D_{\max}=2$) & $L=2, n=5, |S_{\mathrm{cut}}|=3$ & $3.6106\,\mathrm{s}$ & $33$ exact $\Q$-syzygies (all verified) \\
+Step~C: $2$-loop planar double-box syzygies ($D_{\max}=2$) & $L=2, E=3, n=9, |S_{\mathrm{cut}}|=7$ & $9.086\,\mathrm{s}$ & $32$ exact cut syzygies (\texttt{nmod\_rref}) \\
+Step~C: $2$-loop planar double-box Laporta reduction & $23$ eqs $\times$ $10$ ints & $2.502\,\mathrm{s}$ & $2$ canonical masters; exact $\Q$-lift \\
+Step~4: Tier~2 $\F_p$ Nullstellensatz peel & $3$ irreducible quadratics & $0.0102\,\mathrm{s}$ & $0$ spurious poles; res $= 0$ \\
+Step~4: $3$-tier stratified nonlinear PFD ($m=(2,1,1)$) & $r=2$, $3$ quadratics & $<0.05\,\mathrm{s}$ & $0$ spurious poles; res $= 0$ \\
+Bitmask Pass~1 + CRT: $29$-hyperplane LHC sector & $r=6, M=29$ ($10$ active) & $0.6129\,\mathrm{s}$ & $38$ canonical $\NBC$ terms; res $=0$ \\
+Coupled scaling ladder ($r=4,6,8,10$, $4$ params) & $M = r+2$ & $2.18$--$6.98\,\mathrm{s}$ & $13 \to 46$ $\NBC$ terms; no blowup \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:frontier_sota} contrasts the frontier capabilities of \texttt{fold-mb} v1.2.0 against specialized finite-field, PFD, and Baikov IBP packages. Whereas \texttt{FiniteFlow}~\cite{Peraro2019FiniteFlow} and \texttt{FireFly}~\cite{Klappert2020FireFly} reconstruct unfactored multivariate polynomials before post-hoc PFD, Step~2 reconstructs directly in the canonical $\NBC(\widehat{\mathcal{A}})$ basis. Whereas \texttt{NeatIBP}~\cite{Wu2023NeatIBP} invokes \texttt{Singular} Gr\"obner module intersections to compute Baikov syzygies, Step~3 + Step~C lift cut-compatible Gram-adjugate syzygies and Laporta reductions purely via $61$-bit \texttt{flint.nmod\_mat.rref} + CRT/Wang.
+
+\begin{table}[t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Frontier capability matrix comparing \texttt{fold-mb} v1.2.0 against finite-field reconstruction, PFD, and Baikov IBP frameworks.}\label{tab:frontier_sota}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Frontier Capability & \texttt{fold-mb} v1.2 & \texttt{FiniteFlow}/\texttt{FireFly} & \texttt{MultivariateApart} & \texttt{LinApart3}~\cite{LinApart3} & \texttt{NeatIBP} \\
+\midrule
+Direct $\F_p$ $\NBC$ black-box fit & \textbf{Yes} (Thiele + RREF) & Unfactored only & No & No & No \\
+Simple-flat $1\times 1$ freezing & \textbf{Yes} (Flat-Jet) & No & No & Residues & No \\
+Spurious-pole-free nonlinear PFD & \textbf{Yes} (Tier~2 Nullst.) & No & Gr\"obner & Future & No \\
+Gr\"obner-free Baikov cut syzygies & \textbf{Yes} (\texttt{nmod\_rref}) & --- & --- & --- & Gr\"obner \\
+$2$-loop $4$-pt spanning-cut Laporta & \textbf{Yes} (Double box) & External IBPs & --- & --- & Yes (C++) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\section{Conclusion and Open Frontier}
+We have extended the \textsc{FOLD} program from linear Mellin--Barnes arrangements to the structured nonlinear and finite-field frontier of perturbative QFT. By unifying Flat-Jet simple-flat extraction, Thiele-automated direct $\NBC$ black-box reconstruction, pivot-locked $\F_p$ RREF Baikov spanning-cut Laporta reduction (certified on the $2$-loop $3$-mass sunrise and the $9$-variable $2$-loop massless planar double box), and three-tier stratified nonlinear PFD without spurious-pole explosion, \texttt{fold-mb} v1.2.0 replaces Buchberger's algorithm across the primary structured algebraic bottlenecks of multi-loop calculations. Open engineering frontiers include sparse Wiedemann / block-Lanczos elimination over $\F_p$ for $N > 2{,}000$ spanning-cut systems on $2$-loop $5$-point pentabox topologies and large-scale head-to-head Linux C++/FORM benchmarks via \texttt{benchmarks/sota\_gcp.py}.
+
+\begin{thebibliography}{10}
+\bibitem{KumbhamFOLDMB}
+M.~Kumbham, \emph{Gr\"obner-free multi-loop Mellin--Barnes integral reduction, chronological $\epsilon$-resolution, canonical differential equations, and determinantal Baikov extensions via FOLD}, companion paper and \texttt{fold-mb} repository \url{https://github.com/CacheCarti/fold-mb} (2026).
+
+\bibitem{HellerManteuffel2021}
+M.~Heller and A.~von Manteuffel, \emph{MultivariateApart: Generalized partial fractions}, Comput.\ Phys.\ Commun.\ \textbf{271} (2022) 108174, \texttt{arXiv:2101.08283}.
+
+\bibitem{Peraro2019FiniteFlow}
+T.~Peraro, \emph{FiniteFlow: multivariate functional reconstruction using finite fields and dataflow graphs}, JHEP \textbf{07} (2019) 031, \texttt{arXiv:1905.08019}.
+
+\bibitem{Klappert2020FireFly}
+J.~Klappert and F.~Lange, \emph{Reconstructing rational functions with FireFly}, Comput.\ Phys.\ Commun.\ \textbf{247} (2020) 106951, \texttt{arXiv:1904.00009}.
+
+\bibitem{LarsenZhang2016}
+K.~J. Larsen and Y.~Zhang, \emph{Integration-by-parts reductions from unitarity cuts and algebraic geometry}, Phys.\ Rev.\ D \textbf{93} (2016) 041701, \texttt{arXiv:1511.01071}.
+
+\bibitem{Bohm2018}
+J.~B\"ohm, A.~Georgoudis, K.~J. Larsen, H.~Sch\"onemann, and Y.~Zhang, \emph{Complete integration-by-parts reductions of the non-planar hexagon-box via module intersections}, JHEP \textbf{09} (2018) 024, \texttt{arXiv:1805.01873}.
+
+\bibitem{Wu2023NeatIBP}
+Z.~Wu, J.~Boehm, R.~Ma, H.~Xu, and Y.~Zhang, \emph{NeatIBP 1.0, a package generating small-size integration-by-parts relations for Feynman integrals}, Comput.\ Phys.\ Commun.\ \textbf{295} (2024) 108999, \texttt{arXiv:2305.08783}.
+
+\bibitem{deKorteYu2026}
+C.~de Korte and T.~Yu, \emph{Partial fraction decompositions on hyperplane arrangements}, J.\ Phys.\ A \textbf{59} (2026) 285206, \texttt{arXiv:2602.06531v2}.
+
+\bibitem{LinApart3}
+L.~Fek\'esh\'azy and A.~Kardos, \emph{LinApart3: Gr\"obner-free multivariate partial fraction decomposition for linear denominators}, \texttt{arXiv:2606.30708} (2026).
+
+\bibitem{OrlikTerao1992}
+P.~Orlik and H.~Terao, \emph{Arrangements of Hyperplanes}, Grundlehren der mathematischen Wissenschaften, Vol.~300, Springer-Verlag (1992).
+\end{thebibliography}
+
+\end{document}
+
