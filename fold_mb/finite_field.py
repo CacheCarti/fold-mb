@@ -829,3 +829,484 @@ def reconstruct_nbc_blackbox(
 
 
 
+class SparseModPMatrix:
+  """CSR/CSC sparse matrix over F_p supporting O(nnz) matvec and rmatvec."""
+
+  def __init__(self, n_rows, n_cols, rows, p):
+    self.n_rows = int(n_rows)
+    self.n_cols = int(n_cols)
+    self.p = int(p)
+    self.rows = [{int(c): int(v) % self.p for c, v in r.items() if v % self.p != 0} for r in rows]
+    self._cols = None
+
+  @classmethod
+  def from_dense(cls, dense_rows, p):
+    n_rows = len(dense_rows)
+    n_cols = len(dense_rows[0]) if n_rows > 0 else 0
+    rows = []
+    for r in dense_rows:
+      rows.append({c: int(v) % p for c, v in enumerate(r) if v % p != 0})
+    return cls(n_rows, n_cols, rows, p)
+
+  @property
+  def nnz(self):
+    return sum(len(r) for r in self.rows)
+
+  @property
+  def cols(self):
+    if self._cols is None:
+      cols = [{} for _ in range(self.n_cols)]
+      for r_i, r_dict in enumerate(self.rows):
+        for c_j, val in r_dict.items():
+          cols[c_j][r_i] = val
+      self._cols = cols
+    return self._cols
+
+  def matvec(self, v):
+    p = self.p
+    out = [0] * self.n_rows
+    for r_i, r_dict in enumerate(self.rows):
+      acc = 0
+      for c_j, val in r_dict.items():
+        acc += val * v[c_j]
+      out[r_i] = acc % p
+    return out
+
+  def rmatvec(self, u):
+    p = self.p
+    out = [0] * self.n_cols
+    for c_j, c_dict in enumerate(self.cols):
+      acc = 0
+      for r_i, val in c_dict.items():
+        acc += val * u[r_i]
+      out[c_j] = acc % p
+    return out
+
+
+def berlekamp_massey_modp(seq, p):
+  """Berlekamp-Massey algorithm over F_p.
+
+  Given sequence s_0, ..., s_{N-1} mod p, returns connection polynomial
+  C = [c_0, c_1, ..., c_L] with c_0 = 1 such that sum_{j=0}^L c_j s_{k-j} = 0 mod p
+  for all k >= L.
+  """
+  c = [1]
+  b = [1]
+  l_len = 0
+  m = 1
+  b_discr = 1
+
+  for n, s_n in enumerate(seq):
+    discr = s_n % p
+    for i in range(1, l_len + 1):
+      discr = (discr + c[i] * seq[n - i]) % p
+    if discr == 0:
+      m += 1
+    else:
+      t = list(c)
+      coef = (discr * pow(b_discr, p - 2, p)) % p
+      if len(c) < len(b) + m:
+        c.extend([0] * (len(b) + m - len(c)))
+      for i, bi in enumerate(b):
+        c[i + m] = (c[i + m] - coef * bi) % p
+      if 2 * l_len <= n:
+        l_len = n + 1 - l_len
+        b = t
+        b_discr = discr
+        m = 1
+      else:
+        m += 1
+
+  return c[: l_len + 1] + [0] * max(0, l_len + 1 - len(c))
+
+
+def wiedemann_solve_modp(sparse_mat, b_vec, p, max_trials=5, seed=42):
+  """Solve square nonsingular sparse system A x = b mod p via Wiedemann's algorithm."""
+  import random
+
+  n = sparse_mat.n_cols
+  if sparse_mat.n_rows != n:
+    raise ValueError("wiedemann_solve_modp requires a square SparseModPMatrix.")
+  if all(bi % p == 0 for bi in b_vec):
+    return [0] * n
+
+  rng = random.Random(seed)
+  for _ in range(max_trials):
+    d1 = [rng.randint(1, p - 1) for _ in range(n)]
+    d2 = [rng.randint(1, p - 1) for _ in range(n)]
+    u = [rng.randint(1, p - 1) for _ in range(n)]
+
+    def _m_vec(v):
+      dv = [(d2[j] * v[j]) % p for j in range(n)]
+      av = sparse_mat.matvec(dv)
+      return [(d1[i] * av[i]) % p for i in range(n)]
+
+    b_tilde = [(d1[i] * b_vec[i]) % p for i in range(n)]
+    seq = []
+    cur = list(b_tilde)
+    for _ in range(2 * n):
+      seq.append(sum(u[i] * cur[i] for i in range(n)) % p)
+      cur = _m_vec(cur)
+
+    c_poly = berlekamp_massey_modp(seq, p)
+    l_deg = len(c_poly) - 1
+    if l_deg == 0 or c_poly[l_deg] == 0:
+      continue
+
+    inv_c0 = pow(c_poly[l_deg], p - 2, p)
+    y = [0] * n
+    cur = list(b_tilde)
+    for i in range(1, l_deg + 1):
+      coeff = c_poly[l_deg - i]
+      if coeff:
+        for j in range(n):
+          y[j] = (y[j] + coeff * cur[j]) % p
+      if i < l_deg:
+        cur = _m_vec(cur)
+
+    neg_inv = (p - inv_c0) % p
+    y = [(y[j] * neg_inv) % p for j in range(n)]
+    x = [(d2[j] * y[j]) % p for j in range(n)]
+
+    ax = sparse_mat.matvec(x)
+    if all((ax[i] - b_vec[i]) % p == 0 for i in range(n)):
+      return x
+  return None
+
+def wiedemann_nullspace_modp(sparse_mat, p, max_trials=5, seed=101):
+  """Find a nonzero vector v in ker(A) mod p via sparse Wiedemann on M = D2 A^T D1 A."""
+  import random
+
+  m_rows = sparse_mat.n_rows
+  n_cols = sparse_mat.n_cols
+  rng = random.Random(seed)
+
+  for _ in range(max_trials):
+    d1 = [rng.randint(1, p - 1) for _ in range(m_rows)]
+    d2 = [rng.randint(1, p - 1) for _ in range(n_cols)]
+    u = [rng.randint(1, p - 1) for _ in range(n_cols)]
+    v0 = [rng.randint(1, p - 1) for _ in range(n_cols)]
+
+    def _m_vec(v):
+      av = sparse_mat.matvec(v)
+      dav = [(d1[i] * av[i]) % p for i in range(m_rows)]
+      atdav = sparse_mat.rmatvec(dav)
+      return [(d2[j] * atdav[j]) % p for j in range(n_cols)]
+
+    seq = []
+    cur = list(v0)
+    for _ in range(2 * n_cols):
+      seq.append(sum(u[j] * cur[j] for j in range(n_cols)) % p)
+      cur = _m_vec(cur)
+
+    c_poly = berlekamp_massey_modp(seq, p)
+    l_deg = len(c_poly) - 1
+    m_zero = 0
+    while m_zero <= l_deg and c_poly[l_deg - m_zero] == 0:
+      m_zero += 1
+    if m_zero == 0 or m_zero > l_deg:
+      continue
+
+    w = [0] * n_cols
+    cur = list(v0)
+    for i in range(m_zero, l_deg + 1):
+      coeff = c_poly[l_deg - i]
+      if coeff:
+        for j in range(n_cols):
+          w[j] = (w[j] + coeff * cur[j]) % p
+      if i < l_deg:
+        cur = _m_vec(cur)
+
+    for _ in range(m_zero):
+      aw = sparse_mat.matvec(w)
+      if all(x == 0 for x in aw):
+        if any(x != 0 for x in w):
+          return w
+        break
+      w_next = _m_vec(w)
+      if all(x == 0 for x in w_next):
+        if any(x != 0 for x in w) and all(x == 0 for x in sparse_mat.matvec(w)):
+          return w
+        break
+      w = w_next
+  return None
+
+
+def _invert_small_modp(mat, p):
+  """Invert a small w x w matrix mod p; returns None if singular."""
+  w = len(mat)
+  if HAS_FLINT_MODP:
+    try:
+      fm = nmod_mat(w, w, [mat[i][j] % p for i in range(w) for j in range(w)], p)
+      inv = fm.inv()
+      return [[int(inv[i, j]) for j in range(w)] for i in range(w)]
+    except ZeroDivisionError:
+      return None
+  aug = [[mat[i][j] % p for j in range(w)] + [1 if i == j else 0 for i in range(w)] for i in range(w)]
+  for col in range(w):
+    piv = None
+    for r_i in range(col, w):
+      if aug[r_i][col] != 0:
+        piv = r_i
+        break
+    if piv is None:
+      return None
+    aug[col], aug[piv] = aug[piv], aug[col]
+    inv_p = pow(aug[col][col], p - 2, p)
+    aug[col] = [(v * inv_p) % p for v in aug[col]]
+    for r_i in range(w):
+      if r_i != col and aug[r_i][col] != 0:
+        fac = aug[r_i][col]
+        aug[r_i] = [(aug[r_i][c] - fac * aug[col][c]) % p for c in range(2 * w)]
+  return [row[w:] for row in aug]
+
+
+def block_lanczos_solve_modp(sparse_mat, b_vec, p, block_size=4, max_trials=4, seed=77):
+  """Solve A x = b mod p via Block-Lanczos on symmetrized M = A^T D A over F_p."""
+  import random
+
+  m_rows = sparse_mat.n_rows
+  n_cols = sparse_mat.n_cols
+  if all(bi % p == 0 for bi in b_vec):
+    return [0] * n_cols
+
+  rng = random.Random(seed)
+  w = min(block_size, max(1, n_cols))
+
+  for _ in range(max_trials):
+    d_diag = [rng.randint(1, p - 1) for _ in range(m_rows)]
+
+    def _m_vec(v):
+      av = sparse_mat.matvec(v)
+      dav = [(d_diag[i] * av[i]) % p for i in range(m_rows)]
+      return sparse_mat.rmatvec(dav)
+
+    db = [(d_diag[i] * b_vec[i]) % p for i in range(m_rows)]
+    rhs = sparse_mat.rmatvec(db)
+
+    v_cur = [list(rhs)] + [[rng.randint(1, p - 1) for _ in range(n_cols)] for _ in range(w - 1)]
+    x_acc = [0] * n_cols
+    prev_vs = []
+
+    max_iters = (n_cols // w) + 5
+    for _it in range(max_iters):
+      mv_cur = [_m_vec(col) for col in v_cur]
+      g_mat = [
+          [sum(v_cur[a][k] * mv_cur[b][k] for k in range(n_cols)) % p for b in range(w)]
+          for a in range(w)
+      ]
+      g_inv = _invert_small_modp(g_mat, p)
+      if g_inv is None:
+        break
+
+      vr = [sum(v_cur[a][k] * rhs[k] for k in range(n_cols)) % p for a in range(w)]
+      alpha = [sum(g_inv[a][b] * vr[b] for b in range(w)) % p for a in range(w)]
+      for a in range(w):
+        aa = alpha[a]
+        if aa:
+          va = v_cur[a]
+          for k in range(n_cols):
+            x_acc[k] = (x_acc[k] + aa * va[k]) % p
+
+      ax = sparse_mat.matvec(x_acc)
+      if all((ax[i] - b_vec[i]) % p == 0 for i in range(m_rows)):
+        return x_acc
+
+      prev_vs.append((v_cur, mv_cur, g_inv))
+      if len(prev_vs) > 2:
+        prev_vs.pop(0)
+
+      w_next = [list(mv_cur[a]) for a in range(w)]
+      for v_prev, mv_prev, gp_inv in prev_vs:
+        vt_mw = [
+            [sum(mv_prev[a][k] * w_next[b][k] for k in range(n_cols)) % p for b in range(w)]
+            for a in range(w)
+        ]
+        c_mat = [
+            [sum(gp_inv[a][r] * vt_mw[r][b] for r in range(w)) % p for b in range(w)]
+            for a in range(w)
+        ]
+        for b in range(w):
+          wb = w_next[b]
+          for a in range(w):
+            cab = c_mat[a][b]
+            if cab:
+              vp_a = v_prev[a]
+              for k in range(n_cols):
+                wb[k] = (wb[k] - cab * vp_a[k]) % p
+      if all(val == 0 for col in w_next for val in col):
+        break
+      v_cur = w_next
+  return None
+
+
+def sparse_markowitz_solve_modp(row_dicts, b_vec, n_cols, p):
+  """Solve sparse system A x = b mod p using Markowitz pivot elimination + FLINT/Wiedemann core."""
+  rows = [
+      ({int(c): int(v) % p for c, v in rd.items() if v % p != 0}, int(bi) % p)
+      for rd, bi in zip(row_dicts, b_vec)
+  ]
+  rows = [(rd, bi) for rd, bi in rows if rd or bi != 0]
+  for rd, bi in rows:
+    if not rd and bi != 0:
+      return None
+
+  col_to_rows = [set() for _ in range(n_cols)]
+  for r_i, (rd, _) in enumerate(rows):
+    for c_j in rd:
+      col_to_rows[c_j].add(r_i)
+
+  active_rows = set(range(len(rows)))
+  eliminated = []
+
+  changed = True
+  while changed and active_rows:
+    changed = False
+    best_r = None
+    best_c = None
+    best_score = None
+    for r_i in list(active_rows):
+      rd, bi = rows[r_i]
+      if not rd:
+        if bi != 0:
+          return None
+        active_rows.remove(r_i)
+        continue
+      r_len = len(rd)
+      if r_len == 1:
+        best_r = r_i
+        best_c = next(iter(rd))
+        best_score = 0
+        break
+      if r_len <= 3:
+        for c_j in rd:
+          c_deg = len(col_to_rows[c_j])
+          score = (r_len - 1) * (c_deg - 1)
+          if best_score is None or score < best_score:
+            best_score = score
+            best_r = r_i
+            best_c = c_j
+    if best_r is not None and best_score <= 4:
+      changed = True
+      active_rows.remove(best_r)
+      piv_rd, piv_b = rows[best_r]
+      inv_p = pow(piv_rd[best_c], p - 2, p)
+      norm_rd = {c: (v * inv_p) % p for c, v in piv_rd.items()}
+      norm_b = (piv_b * inv_p) % p
+      for c_j in piv_rd:
+        col_to_rows[c_j].discard(best_r)
+      eliminated.append((norm_rd, best_c, norm_b))
+
+      for r_other in list(col_to_rows[best_c]):
+        if r_other not in active_rows:
+          continue
+        o_rd, o_b = rows[r_other]
+        fac = o_rd.pop(best_c, 0)
+        col_to_rows[best_c].discard(r_other)
+        if fac == 0:
+          continue
+        for c_j, pv in norm_rd.items():
+          if c_j == best_c:
+            continue
+          nv = (o_rd.get(c_j, 0) - fac * pv) % p
+          if nv == 0:
+            if c_j in o_rd:
+              del o_rd[c_j]
+              col_to_rows[c_j].discard(r_other)
+          else:
+            o_rd[c_j] = nv
+            col_to_rows[c_j].add(r_other)
+        o_b = (o_b - fac * norm_b) % p
+        rows[r_other] = (o_rd, o_b)
+        if not o_rd and o_b != 0:
+          return None
+
+  sol = [0] * n_cols
+  if active_rows:
+    rem_rows = [rows[r_i] for r_i in sorted(active_rows) if rows[r_i][0] or rows[r_i][1] != 0]
+    if rem_rows:
+      rem_cols = sorted({c for rd, _ in rem_rows for c in rd})
+      col_map = {c: idx for idx, c in enumerate(rem_cols)}
+      n_rc = len(rem_cols)
+      core_sol = None
+      if len(rem_rows) == n_rc and n_rc > 250:
+        smat = SparseModPMatrix(
+            len(rem_rows), n_rc, [{col_map[c]: v for c, v in rd.items()} for rd, _ in rem_rows], p
+        )
+        core_sol = wiedemann_solve_modp(smat, [bi for _, bi in rem_rows], p)
+      if core_sol is None:
+        a_dense = [[0] * n_rc for _ in range(len(rem_rows))]
+        b_dense = []
+        for idx, (rd, bi) in enumerate(rem_rows):
+          for c, v in rd.items():
+            a_dense[idx][col_map[c]] = v
+          b_dense.append(bi)
+        core_sol = rref_solve_modp_flint(a_dense, b_dense, p)
+        if core_sol is None:
+          return None
+      for idx, c_orig in enumerate(rem_cols):
+        sol[c_orig] = core_sol[idx]
+
+  for norm_rd, piv_c, norm_b in reversed(eliminated):
+    val = norm_b
+    for c_j, coeff in norm_rd.items():
+      if c_j != piv_c:
+        val = (val - coeff * sol[c_j]) % p
+    sol[piv_c] = val % p
+  return sol
+
+
+def sparse_solve_crt(row_dicts_q, b_vec_q, n_cols, primes=PRIMES_61):
+  """Solve sparse rational system A x = b over Q via sparse F_p + CRT/Wang lifting."""
+  def _modp_inputs(p):
+    r_m = []
+    for rd in row_dicts_q:
+      r_m.append({c: (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p for c, qv in rd.items() if qv != 0})
+    b_m = [(int(bv.p) * pow(int(bv.q) % p, p - 2, p)) % p for bv in b_vec_q]
+    return r_m, b_m
+
+  p_idx = 0
+  p0 = primes[p_idx]
+  p_idx += 1
+  r0, b0 = _modp_inputs(p0)
+  sol0 = sparse_markowitz_solve_modp(r0, b0, n_cols, p0)
+  if sol0 is None:
+    return None
+
+  crt_vals = list(sol0)
+  crt_mod = p0
+  p_ver = primes[p_idx]
+  p_idx += 1
+  rv, bv = _modp_inputs(p_ver)
+  sol_v = sparse_markowitz_solve_modp(rv, bv, n_cols, p_ver)
+  if sol_v is None:
+    return None
+
+  while True:
+    all_ok = True
+    cands = []
+    for idx in range(n_cols):
+      rec = wang_rational_reconstruct(crt_vals[idx], crt_mod)
+      if rec is None:
+        all_ok = False
+        break
+      rn, rd = rec
+      if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != sol_v[idx]:
+        all_ok = False
+        break
+      cands.append(sp.Rational(rn, rd))
+    if all_ok:
+      return cands
+    if p_idx >= len(primes):
+      raise RuntimeError("Exhausted 61-bit primes during sparse CRT rational reconstruction.")
+    crt_vals = [crt_pair(crt_vals[i], crt_mod, sol_v[i], p_ver)[0] for i in range(n_cols)]
+    crt_mod *= p_ver
+    p_ver = primes[p_idx]
+    p_idx += 1
+    rv, bv = _modp_inputs(p_ver)
+    sol_v = sparse_markowitz_solve_modp(rv, bv, n_cols, p_ver)
+    if sol_v is None:
+      return None
+
+
+

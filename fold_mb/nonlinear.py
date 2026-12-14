@@ -777,8 +777,10 @@ def _syzygy_templates(phi_vec, phi_0, z_vars, cut_set):
   return div_phi, phi0_exp, q_poly, r_const
 
 
-def _instantiate_baikov_ibp(tmpl, z_vars, nu_seed, gamma_val, cut_set):
-  """Instantiate one exact Baikov IBP equation {nu': coeff} at nu_seed on the spanning cut."""
+def _instantiate_baikov_ibp(
+    tmpl, z_vars, nu_seed, gamma_val, cut_set, drop_subsectors=True
+):
+  """Instantiate one exact Baikov IBP equation {nu': coeff} at nu_seed."""
   div_phi, phi0_exp, q_poly, r_const = tmpl
   n_z = len(z_vars)
 
@@ -791,7 +793,7 @@ def _instantiate_baikov_ibp(tmpl, z_vars, nu_seed, gamma_val, cut_set):
     p_obj = sp.Poly(poly_part, *z_vars)
     for exp_t, c in p_obj.terms():
       nu_t = tuple(nu_seed[j] - exp_t[j] for j in range(n_z))
-      if any(nu_t[e] <= 0 for e in cut_set):
+      if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
         continue
       eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
 
@@ -802,7 +804,7 @@ def _instantiate_baikov_ibp(tmpl, z_vars, nu_seed, gamma_val, cut_set):
         nu_t = tuple(
             (nu_seed[j] + 1 if j == a else nu_seed[j] - exp_t[j]) for j in range(n_z)
         )
-        if any(nu_t[e] <= 0 for e in cut_set):
+        if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
           continue
         eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
 
@@ -964,4 +966,239 @@ def solve_baikov_spanning_cut_laporta(
       "t_solve": time.perf_counter() - t1,
       "backend": "flint_nmod_rref_crt",
   }
+
+
+def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector):
+  """Lift RREF of one glued sector across 61-bit primes via flint.nmod_mat.rref + CRT/Wang."""
+  from .finite_field import PRIMES_61, crt_pair, wang_rational_reconstruct
+
+  col_of = {nu_t: idx for idx, nu_t in enumerate(ordered_cols)}
+  n_cols = len(ordered_cols)
+
+  def _get_rref(p):
+    rows_m = []
+    for eq in eqs_glued:
+      row = [0] * n_cols
+      for nu_t, qv in eq.items():
+        row[col_of[nu_t]] = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
+      rows_m.append(row)
+    if HAS_FLINT:
+      m_fp = flint.nmod_mat(len(rows_m), n_cols, [x for r in rows_m for x in r], p)
+      rf, rk = m_fp.rref()
+      return [[int(rf[i, j]) for j in range(n_cols)] for i in range(rk)]
+    raise RuntimeError("python-flint required for multi-cut gluing RREF lifting.")
+
+  p0 = PRIMES_61[0]
+  rref0 = _get_rref(p0)
+  piv_cols = []
+  for r_i in range(len(rref0)):
+    for c_j in range(n_cols):
+      if rref0[r_i][c_j] != 0:
+        piv_cols.append(c_j)
+        break
+  piv_set = set(piv_cols)
+  free_cols = [c for c in range(n_cols) if c not in piv_set]
+  new_sec_masters = [ordered_cols[c] for c in free_cols if c < n_in_sector]
+
+  crt_coeffs = [[(p0 - rref0[r_i][fc]) % p0 for fc in free_cols] for r_i in range(len(piv_cols))]
+  crt_mod = p0
+  p_idx = 1
+  p_ver = PRIMES_61[p_idx]
+  p_idx += 1
+  rref_v = _get_rref(p_ver)
+  ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+
+  while True:
+    all_ok = len(rref_v) == len(piv_cols)
+    cands = []
+    if all_ok:
+      for r_i in range(len(piv_cols)):
+        row_q = []
+        for f_pos in range(len(free_cols)):
+          rec = wang_rational_reconstruct(crt_coeffs[r_i][f_pos], crt_mod)
+          if rec is None:
+            all_ok = False
+            break
+          rn, rd = rec
+          if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != ver_coeffs[r_i][f_pos]:
+            all_ok = False
+            break
+          row_q.append(sp.Rational(rn, rd))
+        if not all_ok:
+          break
+        cands.append(row_q)
+    if all_ok:
+      return piv_cols, free_cols, new_sec_masters, cands
+    if p_idx >= len(PRIMES_61):
+      raise RuntimeError("Exhausted 61-bit primes in multi-cut spanning-cut gluing.")
+    for r_i in range(len(piv_cols)):
+      for f_pos in range(len(free_cols)):
+        crt_coeffs[r_i][f_pos], _ = crt_pair(crt_coeffs[r_i][f_pos], crt_mod, ver_coeffs[r_i][f_pos], p_ver)
+    crt_mod *= p_ver
+    p_ver = PRIMES_61[p_idx]
+    p_idx += 1
+    rref_v = _get_rref(p_ver)
+    ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+
+
+def solve_baikov_multicut_gluing(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    prop_indices: Sequence[int],
+    param_subs: Dict[sp.Symbol, sp.Rational],
+    d_val: sp.Rational = sp.Rational(17, 4),
+    target_sector: Optional[Sequence[int]] = None,
+    min_cut_size: int = 1,
+    max_deg: int = 1,
+    seeds_per_sector: Optional[Dict[Tuple[int, ...], Sequence[Tuple[int, ...]]]] = None,
+    targets: Optional[Sequence[Tuple[int, ...]]] = None,
+) -> Dict[str, object]:
+  """Automated Multi-Cut Spanning-Cut Gluing for full uncut Baikov IBP reduction.
+
+  Enumerates all sub-sectors S <= target_sector bottom-up, generates cut-compatible
+  syzygies on each sector S without raising propagator powers, retains pinched
+  sub-sector terms (drop_subsectors=False), and glues sub-sector reductions upward
+  via canonical multi-prime F_p RREF + CRT/Wang.
+  """
+  import time
+  from itertools import combinations
+
+  t_start = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  prop_set = tuple(sorted(prop_indices))
+  prop_lookup = set(prop_set)
+  top_sector = tuple(sorted(target_sector)) if target_sector is not None else prop_set
+  k_dim = g_mat.rows
+  gamma_val = sp.Rational(d_val - k_dim - 1, 2)
+
+  def _sector_of(nu_t):
+    return tuple(i for i in prop_set if nu_t[i] > 0)
+
+  def _complexity(nu_t):
+    sec = _sector_of(nu_t)
+    dots = sum(max(0, nu_t[i] - 1) for i in sec) + sum(
+        max(0, nu_t[i]) for i in range(n_z) if i not in prop_lookup
+    )
+    isps = sum(max(0, -nu_t[i]) for i in range(n_z) if i not in prop_lookup)
+    return (len(sec), dots + isps, sum(abs(x) for x in nu_t), nu_t)
+
+  sectors = []
+  for sz in range(max(1, min_cut_size), len(top_sector) + 1):
+    for comb in combinations(top_sector, sz):
+      sectors.append(comb)
+
+  global_reductions: Dict[Tuple[int, ...], Dict[Tuple[int, ...], sp.Rational]] = {}
+  global_masters: List[Tuple[int, ...]] = []
+  sector_masters: Dict[Tuple[int, ...], List[Tuple[int, ...]]] = {}
+  sector_stats: Dict[Tuple[int, ...], Dict[str, object]] = {}
+
+  for sec in sectors:
+    sec_set = set(sec)
+    syz_res = generate_baikov_cut_syzygies(
+        g_mat, z_vars, n_loops, sec, max_deg=max_deg, param_subs=param_subs
+    )
+    if syz_res["n_syzygies"] == 0:
+      sector_masters[sec] = []
+      sector_stats[sec] = {"n_syzygies": 0, "n_eqs": 0, "masters": []}
+      continue
+
+    tmpls = [_syzygy_templates(phi, phi0, z_vars, sec_set) for phi, phi0 in syz_res["syzygies"]]
+    if seeds_per_sector and sec in seeds_per_sector:
+      seeds_list = [tuple(s) for s in seeds_per_sector[sec]]
+    else:
+      base = tuple(1 if i in sec_set else 0 for i in range(n_z))
+      seeds_list = [base]
+      for i in sec:
+        s_p = list(base)
+        s_p[i] += 1
+        seeds_list.append(tuple(s_p))
+      for i in range(n_z):
+        if i not in prop_lookup:
+          s_p = list(base)
+          s_p[i] = -1
+          seeds_list.append(tuple(s_p))
+
+    eqs_glued = []
+    in_sec_ints = set()
+    used_sub_masters = set()
+
+    for sd in seeds_list:
+      for tmpl in tmpls:
+        raw_eq = _instantiate_baikov_ibp(
+            tmpl, z_vars, sd, gamma_val, sec_set, drop_subsectors=False
+        )
+        if not raw_eq:
+          continue
+        glued_eq: Dict[Tuple[int, ...], sp.Rational] = {}
+        for nu_t, coeff in raw_eq.items():
+          nu_sec = _sector_of(nu_t)
+          if not nu_sec:
+            continue
+          if nu_sec == sec:
+            glued_eq[nu_t] = glued_eq.get(nu_t, sp.Rational(0)) + coeff
+            in_sec_ints.add(nu_t)
+          elif nu_t in global_reductions:
+            for m_sub, c_sub in global_reductions[nu_t].items():
+              glued_eq[m_sub] = glued_eq.get(m_sub, sp.Rational(0)) + coeff * c_sub
+              used_sub_masters.add(m_sub)
+          else:
+            glued_eq[nu_t] = glued_eq.get(nu_t, sp.Rational(0)) + coeff
+            used_sub_masters.add(nu_t)
+        glued_eq = {k: v for k, v in glued_eq.items() if v != 0}
+        if glued_eq and any(_sector_of(k) == sec for k in glued_eq):
+          eqs_glued.append(glued_eq)
+
+    if not eqs_glued:
+      base = tuple(1 if i in sec_set else 0 for i in range(n_z))
+      sector_masters[sec] = [base]
+      global_masters.append(base)
+      global_reductions[base] = {base: sp.Integer(1)}
+      sector_stats[sec] = {"n_syzygies": syz_res["n_syzygies"], "n_eqs": 0, "masters": [base]}
+      continue
+
+    ordered_in = sorted(in_sec_ints, key=_complexity, reverse=True)
+    ordered_sub = sorted(used_sub_masters - in_sec_ints, key=_complexity, reverse=True)
+    ordered_cols = ordered_in + ordered_sub
+
+    piv_cols, free_cols, new_sec_masters, lifted_q = _lift_glued_sector_rref(
+        eqs_glued, ordered_cols, len(ordered_in)
+    )
+
+    for m_new in new_sec_masters:
+      if m_new not in global_masters:
+        global_masters.append(m_new)
+      global_reductions[m_new] = {m_new: sp.Integer(1)}
+    sector_masters[sec] = new_sec_masters
+
+    for r_i, p_col in enumerate(piv_cols):
+      nu_piv = ordered_cols[p_col]
+      rmap = {}
+      for f_pos, fc in enumerate(free_cols):
+        qv = lifted_q[r_i][f_pos]
+        if qv != 0:
+          rmap[ordered_cols[fc]] = qv
+      global_reductions[nu_piv] = rmap
+
+    sector_stats[sec] = {
+        "n_syzygies": syz_res["n_syzygies"],
+        "n_eqs": len(eqs_glued),
+        "masters": new_sec_masters,
+    }
+
+  out_reds = global_reductions
+  if targets is not None:
+    out_reds = {t: global_reductions[t] for t in targets if t in global_reductions}
+
+  return {
+      "reductions": out_reds,
+      "masters": global_masters,
+      "sector_masters": sector_masters,
+      "sector_stats": sector_stats,
+      "t_total": time.perf_counter() - t_start,
+      "backend": "multicut_flint_nmod_rref_crt",
+  }
+
+
 

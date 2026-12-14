@@ -6,6 +6,9 @@ from .nbc_pfd import (
     symbolic_support_pass1,
 )
 from .finite_field import (
+    SparseModPMatrix,
+    berlekamp_massey_modp,
+    block_lanczos_solve_modp,
     build_nbc_ansatz_basis,
     crt_list,
     crt_pair,
@@ -14,8 +17,12 @@ from .finite_field import (
     reconstruct_nbc_blackbox,
     rref_nullspace_modp_flint,
     rref_solve_modp_flint,
+    sparse_markowitz_solve_modp,
+    sparse_solve_crt,
     thiele_detect_degrees_modp,
     wang_rational_reconstruct,
+    wiedemann_nullspace_modp,
+    wiedemann_solve_modp,
 )
 from .laporta import (
     build_and_solve_sunset_laporta,
@@ -62,6 +69,7 @@ from .nonlinear import (
     generate_baikov_cut_syzygies,
     gram_matrix_from_scalar_products,
     nullstellensatz_peel_modp,
+    solve_baikov_multicut_gluing,
     solve_baikov_spanning_cut_laporta,
     stratified_nonlinear_pfd,
     sylvester_circuit_peel,
@@ -72,7 +80,7 @@ from .exporters import (
     export_nbc_pfd,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "__version__",
@@ -88,6 +96,13 @@ __all__ = [
     "fold_mb_nbc_eval_point",
     "rref_nullspace_modp_flint",
     "rref_solve_modp_flint",
+    "SparseModPMatrix",
+    "berlekamp_massey_modp",
+    "wiedemann_solve_modp",
+    "wiedemann_nullspace_modp",
+    "block_lanczos_solve_modp",
+    "sparse_markowitz_solve_modp",
+    "sparse_solve_crt",
     "build_nbc_ansatz_basis",
     "thiele_detect_degrees_modp",
     "reconstruct_nbc_blackbox",
@@ -129,6 +144,7 @@ __all__ = [
     "baikov_tangent_vectors",
     "generate_baikov_cut_syzygies",
     "solve_baikov_spanning_cut_laporta",
+    "solve_baikov_multicut_gluing",
     "export_nbc_pfd",
     "export_laurent_series",
     "export_diff_eq",

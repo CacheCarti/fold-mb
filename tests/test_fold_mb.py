@@ -1154,6 +1154,108 @@ def test_stepc_baikov_spanning_cut_laporta_bubble_and_double_box():
   }
 
 
+def test_sparse_fp_wiedemann_and_block_lanczos():
+  """Verify sparse F_p Wiedemann, Block-Lanczos, nullspace, and Markowitz CRT solvers."""
+  import random
+  from fold_mb.finite_field import (
+      PRIMES_61,
+      SparseModPMatrix,
+      block_lanczos_solve_modp,
+      sparse_solve_crt,
+      wiedemann_nullspace_modp,
+      wiedemann_solve_modp,
+  )
+
+  p = PRIMES_61[0]
+  rng = random.Random(2026)
+
+  # 1. Sparse 60 x 60 nonsingular system -> Wiedemann & Block-Lanczos
+  n = 60
+  rows = []
+  for i in range(n):
+    rd = {i: rng.randint(1, 20)}
+    rd[(i + 1) % n] = rng.randint(1, 10)
+    rd[(i + 7) % n] = rng.randint(1, 5)
+    rows.append(rd)
+  smat = SparseModPMatrix(n, n, rows, p)
+  x_true = [rng.randint(1, 1000) for _ in range(n)]
+  b_vec = smat.matvec(x_true)
+
+  x_wied = wiedemann_solve_modp(smat, b_vec, p)
+  assert x_wied == x_true
+
+  x_bl = block_lanczos_solve_modp(smat, b_vec, p, block_size=4)
+  assert x_bl == x_true
+
+  # 2. Sparse rectangular 30 x 35 rank-deficient system -> Wiedemann nullspace
+  rows_null = []
+  for i in range(30):
+    rows_null.append({i: 3, i + 1: p - 2, (i + 5) % 35: 7})
+  smat_null = SparseModPMatrix(30, 35, rows_null, p)
+  v_null = wiedemann_nullspace_modp(smat_null, p)
+  assert v_null is not None
+  assert any(x != 0 for x in v_null)
+  assert all(val == 0 for val in smat_null.matvec(v_null))
+
+  # 3. Sparse rational Markowitz + CRT/Wang lifting over Q
+  n_q = 40
+  rows_q = []
+  x_q_true = [sp.Rational(i + 1, (i % 5) + 2) for i in range(n_q)]
+  for i in range(n_q):
+    rd_q = {i: sp.Rational(3, 2)}
+    if i + 1 < n_q:
+      rd_q[i + 1] = sp.Rational(-1, 3)
+    if i >= 5 and i % 4 == 0:
+      rd_q[i - 5] = sp.Rational(1, 5)
+    rows_q.append(rd_q)
+  b_q = [sum(c * x_q_true[j] for j, c in rd.items()) for rd in rows_q]
+  x_q_sol = sparse_solve_crt(rows_q, b_q, n_q)
+  assert x_q_sol == x_q_true
+
+
+def test_automated_multicut_spanning_cut_gluing():
+  """Verify Automated Multi-Cut Spanning-Cut Gluing recovers exact full uncut IBP reductions."""
+  from scipy import integrate
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products, solve_baikov_multicut_gluing
+
+  # 1-loop equal-mass bubble below threshold (s=2 < 4*m2=4, m2=1, d=5/2): glue (0,), (1,), and (0,1)
+  z1, z2, s, m2 = sp.symbols("z1 z2 s m2")
+  g_bub = gram_matrix_from_scalar_products(
+      1, 1, (z1, z2), {(0, 0): z1 + m2, (0, 1): (z2 - z1 - s) / 2, (1, 1): s}
+  )
+  glued = solve_baikov_multicut_gluing(
+      g_bub, (z1, z2), 1, (0, 1), {s: 2, m2: 1}, d_val=sp.Rational(5, 2), max_deg=2
+  )
+  assert (1, 1) in glued["masters"]
+  assert (1, 0) in glued["masters"]
+  red_21 = glued["reductions"][(2, 1)]
+  # Sub-sector tadpole (1,0) MUST appear with nonzero coefficient in the full uncut reduction!
+  assert any(k in ((1, 0), (0, 1)) and v != 0 for k, v in red_21.items())
+
+  # Verify against exact Feynman-parameter numerical integration at d=5/2, s=2, m2=1
+  # Note: Baikov propagator is (l^2 - m^2) = -(l_E^2 + m^2), giving (-1)^(n1+n2) relative to Euclidean B_feyn
+  dv, s_v, m_v = 2.5, 2.0, 1.0
+
+  def B_feyn(n1, n2):
+    if n1 == 0 and n2 == 0:
+      return 0.0
+    sgn = (-1) ** (n1 + n2)
+    if n2 == 0:
+      return sgn * float(sp.gamma(n1 - dv / 2) / sp.gamma(n1)) * (m_v ** (dv / 2 - n1))
+    if n1 == 0:
+      return B_feyn(n2, 0)
+    pref = sgn * float(sp.gamma(n1 + n2 - dv / 2) / (sp.gamma(n1) * sp.gamma(n2)))
+    v, _ = integrate.quad(
+        lambda x: (x ** (n1 - 1)) * ((1 - x) ** (n2 - 1)) * ((m_v - x * (1 - x) * s_v) ** (dv / 2 - n1 - n2)),
+        0.0, 1.0, epsabs=1e-13, epsrel=1e-13,
+    )
+    return pref * v
+
+  lhs = B_feyn(2, 1)
+  rhs = sum(float(c) * B_feyn(*m_t) for m_t, c in red_21.items())
+  assert abs(lhs - rhs) < 1e-12
+
+
 
 
 
