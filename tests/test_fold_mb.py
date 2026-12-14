@@ -1288,6 +1288,56 @@ def test_fold_solve_0d_robotics_vision_kinetics():
   assert sol_empty["roots"] == []
 
 
+def test_phase2_fold_det_eagon_northcott_and_mimo_control():
+  """Verify Phase 2 FOLD-Det Eagon-Northcott minor syzygies and MIMO transfer PFD."""
+  from fold_mb.fold_det import eagon_northcott_syzygies, mimo_transfer_pfd
+
+  x1, x2, x3, x4, y1, y2, y3, y4 = sp.symbols("x1 x2 x3 x4 y1 y2 y3 y4")
+
+  # 1. Rectangular 2x4 matrix -> 6 maximal minors and 8 exact Eagon-Northcott syzygies
+  m_rect = sp.Matrix([[x1, x2, x3, x4], [y1, y2, y3, y4]])
+  en_rect = eagon_northcott_syzygies(m_rect, minor_size=2, verify=True)
+  assert en_rect["n_minors"] == 6
+  assert en_rect["n_syzygies"] == 8
+
+  # 2. 3x3 matrix 2-minors -> 9 minors and 12 exact row+column syzygies (6 row + 6 col)
+  z = sp.symbols("z")
+  m_sq = sp.Matrix([[x1, x2, x3], [y1, y2, y3], [z, x1 + y2, x3 - y1]])
+  en_sq = eagon_northcott_syzygies(m_sq, minor_size=2, verify=True)
+  assert en_sq["n_minors"] == 9
+  assert en_sq["n_syzygies"] == 12
+
+  # 3. MIMO Control 2x2 transfer matrix with linear coupled poles and nonlinear disjoint poles
+  s, k = sp.symbols("s k")
+  h11 = (s + 1) / ((s + k) * (s + 2 * k + 1))
+  h12 = sp.Integer(0)
+  h21 = 1 / ((s**2 - k - 1) * (s * k - 2) * (k**2 + s - 3))
+  h22 = sp.Integer(5)
+  h_mat = sp.Matrix([[h11, h12], [h21, h22]])
+
+  pfd_res = mimo_transfer_pfd(h_mat, (s, k))
+  assert pfd_res["stats"]["linear_entries"] == 1
+  assert pfd_res["stats"]["nonlinear_entries"] == 1
+  assert pfd_res["stats"]["spurious_denoms"] == 0
+
+  # Verify exact reconstruction of h11 and h21
+  e11 = pfd_res["entries"][0][0]
+  dmap11 = dict(e11["denoms"])
+  recon11 = sum(
+      v / sp.Mul(*(dmap11[l] ** pw for l, pw in zip(lbls, pows))) if lbls else v
+      for (lbls, pows), v in e11["terms"].items()
+  )
+  assert sp.simplify(recon11 - h11) == 0
+
+  e21 = pfd_res["entries"][1][0]
+  recon21 = sum(
+      v / sp.Mul(*(e21["denoms"][i] ** pw for i, pw in key)) if key else v
+      for key, v in e21["terms"].items()
+  )
+  assert sp.simplify(recon21 - h21) == 0
+
+
+
 
 
 

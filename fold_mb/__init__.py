@@ -83,6 +83,10 @@ from .fold_solve import (
     build_macaulay_action_matrices,
     fold_solve_0d,
 )
+from .fold_det import (
+    eagon_northcott_syzygies,
+    mimo_transfer_pfd,
+)
 
 __version__ = "1.3.0"
 
@@ -154,6 +158,8 @@ __all__ = [
     "export_diff_eq",
     "build_macaulay_action_matrices",
     "fold_solve_0d",
+    "eagon_northcott_syzygies",
+    "mimo_transfer_pfd",
 ]
 
 
