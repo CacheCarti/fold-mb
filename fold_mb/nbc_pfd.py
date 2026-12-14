@@ -365,19 +365,15 @@ def _canonicalize_nbc_output(arr, out):
     k_len = len(supp)
     n_sub = sp.Matrix([arr.normals[i] for i in supp])
     c_sub = sp.Matrix([arr.consts[i] for i in supp])
-    comp_indices = None
-    m_full = None
-    for comb in combinations(range(arr.r), arr.r - k_len):
-      rows_extra = []
-      for j in comb:
-        row = [0] * arr.r
-        row[j] = 1
-        rows_extra.append(row)
-      cand = sp.Matrix.vstack(n_sub, sp.Matrix(rows_extra)) if rows_extra else n_sub
-      if cand.rank() == arr.r:
-        comp_indices = comb
-        m_full = cand
-        break
+    _, rev_pivots = n_sub[:, ::-1].rref()
+    pivots = {arr.r - 1 - p for p in rev_pivots}
+    comp_indices = tuple(j for j in range(arr.r) if j not in pivots)
+    rows_extra = []
+    for j in comp_indices:
+      row = [0] * arr.r
+      row[j] = 1
+      rows_extra.append(row)
+    m_full = sp.Matrix.vstack(n_sub, sp.Matrix(rows_extra)) if rows_extra else n_sub
     u_syms = [sp.Symbol(f"_Uc_{i}") for i in range(k_len)]
     rhs_vec = sp.Matrix([u_syms[s] - c_sub[s] for s in range(k_len)] + [arr.vars_z[j] for j in comp_indices])
     z_vec = m_full.inv() * rhs_vec
@@ -385,6 +381,14 @@ def _canonicalize_nbc_output(arr, out):
     comp_vars = tuple(arr.vars_z[j] for j in comp_indices)
     chart_cache[lbls] = (supp, u_syms, sol, comp_vars)
     return chart_cache[lbls]
+
+  all_params = sorted(
+      set().union(*(e.free_symbols for e in arr.exprs), *(v.free_symbols for v in cur.values()))
+      - set(arr.vars_z),
+      key=str,
+  )
+  param_names = tuple(str(s) for s in all_params)
+  n_p = len(param_names)
 
   for k_len in range(arr.r - 1, 0, -1):
     keys_k = [k for k in list(cur.keys()) if k not in ((), ((), ())) and len(k[0]) == k_len]
@@ -397,21 +401,75 @@ def _canonicalize_nbc_output(arr, out):
         continue
       lbls, pows = key
       supp, u_syms, sol, comp_vars = _get_chart(lbls)
-      p_terms = _substitute_linear_chart_fast(expr, sol, arr.vars_z, u_syms)
-      for monom, p_coeff in p_terms:
-        if p_coeff == 0:
-          continue
-        rem_lbls, rem_pows = [], []
-        leftover = p_coeff
-        for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
-          net = m_i - monom[s_idx]
-          if net > 0:
-            rem_lbls.append(arr.labels[i_arr])
-            rem_pows.append(net)
-          elif net < 0:
-            leftover = leftover * (arr.exprs[i_arr] ** (-net))
-        new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
-        cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
+
+      if HAS_FLINT:
+        u_names = tuple(f"_Uc_{i}" for i in range(k_len))
+        comp_names = tuple(str(s) for s in comp_vars)
+        z_names = tuple(str(s) for s in arr.vars_z)
+        ctx_in = fmpq_mpoly_ctx.get(param_names + z_names, "lex")
+        ctx_ch = fmpq_mpoly_ctx.get(param_names + u_names + comp_names, "lex")
+        ch_gens = ctx_ch.gens()
+        p_gens = list(ch_gens[:n_p])
+        z_sub_flint = []
+        for z in arr.vars_z:
+          zt = _poly_terms(sol[z], all_params + u_syms + list(comp_vars))
+          z_sub_flint.append(ctx_ch.from_dict({m: fmpq(p, q) for m, (p, q) in zt.items()}))
+
+        # Process each additive fraction term_frac = num_t / den_t without expanding den_t
+        for term_frac in sp.Add.make_args(expr):
+          num_t, den_t = sp.fraction(term_frac)
+          if den_t.free_symbols & set(arr.vars_z):
+            num_t, den_t = sp.fraction(sp.together(term_frac))
+          nt = _poly_terms(num_t, all_params + list(arr.vars_z))
+          nf = ctx_in.from_dict({m: fmpq(p, q) for m, (p, q) in nt.items()})
+          nc = nf.compose(*(p_gens + z_sub_flint), ctx=ctx_ch)
+          by_u = {}
+          for monom, c_val in nc.to_dict().items():
+            u_m = monom[n_p : n_p + k_len]
+            pc_m = monom[:n_p] + monom[n_p + k_len :]
+            by_u.setdefault(u_m, {})[pc_m] = c_val
+          ctx_pc = fmpq_mpoly_ctx.get(param_names + comp_names, "lex")
+          pc_syms = all_params + list(comp_vars)
+          for monom, pc_dict in by_u.items():
+            p_coeff = _flint_poly_to_sympy_fast(ctx_pc.from_dict(pc_dict), pc_syms) / den_t
+            rem_lbls, rem_pows = [], []
+            leftover = p_coeff
+            for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
+              net = m_i - monom[s_idx]
+              if net > 0:
+                rem_lbls.append(arr.labels[i_arr])
+                rem_pows.append(net)
+              elif net < 0:
+                leftover = leftover * (arr.exprs[i_arr] ** (-net))
+            new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
+            cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
+      else:
+        p_z = sp.Poly(expr, *arr.vars_z)
+        z_lin = [_linear_u_dict(sol[z], u_syms) for z in arr.vars_z]
+        u_acc = {}
+        for zmon, zcoeff in p_z.terms():
+          if zcoeff == 0:
+            continue
+          term_u = {(0,) * len(u_syms): sp.Integer(1)}
+          for v_idx, pw in enumerate(zmon):
+            if pw:
+              term_u = _mul_poly_dicts(term_u, _pow_poly_dict(z_lin[v_idx], pw, len(u_syms)), len(u_syms))
+          for umon, ucoeff in term_u.items():
+            u_acc[umon] = u_acc.get(umon, sp.Integer(0)) + zcoeff * ucoeff
+        for monom, p_coeff in u_acc.items():
+          if p_coeff == 0:
+            continue
+          rem_lbls, rem_pows = [], []
+          leftover = p_coeff
+          for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
+            net = m_i - monom[s_idx]
+            if net > 0:
+              rem_lbls.append(arr.labels[i_arr])
+              rem_pows.append(net)
+            elif net < 0:
+              leftover = leftover * (arr.exprs[i_arr] ** (-net))
+          new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
+          cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
 
   return {k: v for k, v in cur.items() if v != 0 and not (_numerically_zero(v) and sp.cancel(v) == 0)}
 
@@ -442,33 +500,74 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
     if len(init_m) != M or any(p < 0 for p in init_m):
       raise ValueError(f"init_m must have length {M} with non-negative integers")
 
-  # --- PASS 1: Pure integer-tuple circuit peeling on 1 / prod_i H_i^{m_i} ---
-  active_m = {init_m: sp.Integer(1)}
-  nbc_m = {}
+  # --- PASS 1: Pure integer-tuple circuit peeling with Fraction/delta-monomial coeffs ---
+  from fractions import Fraction
+
+  delta_list = []
+  delta_idx_map = {}
+
+  def _get_delta_idx(dc):
+    if dc in delta_idx_map:
+      return delta_idx_map[dc]
+    idx = len(delta_list)
+    delta_list.append(dc)
+    delta_idx_map[dc] = idx
+    return idx
+
+  # Each active state maps m -> {exp_tuple_of_deltas: Fraction}
+  active_m = {init_m: {(): Fraction(1)}}
+  nbc_raw = {}
 
   while active_m:
-    m, coeff = active_m.popitem()
-    if coeff == 0:
+    m, cdict = active_m.popitem()
+    if not cdict:
       continue
-    supp = {i for i, p in enumerate(m) if p > 0}
+    supp_mask = 0
+    for i, p in enumerate(m):
+      if p > 0:
+        supp_mask |= 1 << i
 
-    matched = arr.find_circuit(supp)
+    matched = arr.find_circuit_mask(supp_mask)
     if matched is None:
-      nbc_m[m] = sp.cancel(nbc_m.get(m, 0) + coeff)
+      tgt = nbc_raw.setdefault(m, {})
+      for exp_t, frac in cdict.items():
+        new_f = tgt.get(exp_t, Fraction(0)) + frac
+        if new_f:
+          tgt[exp_t] = new_f
+        elif exp_t in tgt:
+          del tgt[exp_t]
       continue
 
     sub, lam, delta_c = matched
     if delta_c != 0:
-      # Move B: Non-central affine circuit peel
+      if delta_c.is_Rational:
+        dc_frac = Fraction(int(delta_c.p), int(delta_c.q))
+        d_idx = None
+      else:
+        dc_frac = None
+        d_idx = _get_delta_idx(delta_c)
+
       for idx_in_c, i in enumerate(sub):
         m_list = list(m)
         m_list[i] -= 1
         new_m = tuple(m_list)
-        active_m[new_m] = active_m.get(new_m, 0) + coeff * sp.Rational(
-            lam[idx_in_c], 1
-        ) / delta_c
+        lam_i = lam[idx_in_c]
+        tgt = active_m.setdefault(new_m, {})
+        for exp_t, frac in cdict.items():
+          if d_idx is None:
+            new_exp = exp_t
+            step_f = frac * Fraction(lam_i, 1) / dc_frac
+          else:
+            e_list = list(exp_t) + [0] * (d_idx + 1 - len(exp_t))
+            e_list[d_idx] += 1
+            new_exp = tuple(e_list)
+            step_f = frac * lam_i
+          new_f = tgt.get(new_exp, Fraction(0)) + step_f
+          if new_f:
+            tgt[new_exp] = new_f
+          elif new_exp in tgt:
+            del tgt[new_exp]
     else:
-      # Move C: Central broken-circuit elimination (replace B = sub[:-1] via sub[-1])
       i_max = sub[-1]
       lam_max = lam[-1]
       for idx_in_c in range(len(sub) - 1):
@@ -477,8 +576,29 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
         m_list[i] -= 1
         m_list[i_max] += 1
         new_m = tuple(m_list)
-        ratio = sp.Rational(-lam[idx_in_c], lam_max)
-        active_m[new_m] = active_m.get(new_m, 0) + coeff * ratio
+        ratio = Fraction(-lam[idx_in_c], lam_max)
+        tgt = active_m.setdefault(new_m, {})
+        for exp_t, frac in cdict.items():
+          new_f = tgt.get(exp_t, Fraction(0)) + frac * ratio
+          if new_f:
+            tgt[exp_t] = new_f
+          elif exp_t in tgt:
+            del tgt[exp_t]
+
+  # Convert Pass 1 leaves back to SymPy expressions
+  nbc_m = {}
+  for m, cdict in nbc_raw.items():
+    if not cdict:
+      continue
+    expr = sp.Integer(0)
+    for exp_t, frac in cdict.items():
+      term = sp.Rational(frac.numerator, frac.denominator)
+      for d_i, pw in enumerate(exp_t):
+        if pw:
+          term = term / (delta_list[d_i] ** pw)
+      expr += term
+    if expr != 0:
+      nbc_m[m] = sp.together(expr) if len(cdict) > 1 else expr
 
   t_pass1 = time.perf_counter() - t_start
 

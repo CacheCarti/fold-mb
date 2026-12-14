@@ -62,8 +62,21 @@ class HyperplaneArrangement:
 
     self.circuits = []
     self.broken_circuits = []
-    if self.M <= 12:
+    self._circuit_masks = []
+    if self.M <= 10:
       self._compute_all_circuits()
+
+  def _add_circuit(self, sub, lam, delta_c):
+    sub_mask = 0
+    for i in sub:
+      sub_mask |= 1 << i
+    bc_mask = 0
+    for i in sub[:-1]:
+      bc_mask |= 1 << i
+    self.circuits.append((sub, lam, delta_c))
+    self._circuit_masks.append((sub_mask, bc_mask, sub, lam, delta_c))
+    if delta_c == 0:
+      self.broken_circuits.append(set(sub[:-1]))
 
   def _compute_all_circuits(self):
     """Precompute minimal linearly dependent circuits (2 <= |C| <= r + 1)."""
@@ -71,59 +84,90 @@ class HyperplaneArrangement:
         _compute_circuit_sub_flint if HAS_FLINT else _compute_circuit_sub_sympy
     )
     max_size = min(self.r + 1, self.M)
-    found_subs = []
+    found_masks = []
     for size in range(2, max_size + 1):
       for sub in combinations(range(self.M), size):
-        sub_set = set(sub)
-        if any(prev.issubset(sub_set) for prev in found_subs):
+        smask = 0
+        for i in sub:
+          smask |= 1 << i
+        if any((smask & pm) == pm for pm in found_masks):
           continue
         res = compute_fn(sub, self.normals, self.consts, self.r)
         if res is not None:
           lam, delta_c = res
-          self.circuits.append((sub, lam, delta_c))
-          found_subs.append(sub_set)
-          if delta_c == 0:
-            self.broken_circuits.append(set(sub[:-1]))
+          self._add_circuit(sub, lam, delta_c)
+          found_masks.append(smask)
 
-  def find_circuit(self, active_indices):
-    """Find and return (sub, lam, delta_c) for a circuit supported on active_indices.
-
-    Checks cached circuits first; discovers minimal circuits on-demand via
-    FLINT integer nullspace when active_indices contains a new dependency.
-    """
-    supp = set(active_indices)
-    for sub, lam, delta_c in self.circuits:
+  def find_circuit_mask(self, supp_mask):
+    """Fast bitmask circuit lookup and on-demand discovery."""
+    for sub_mask, bc_mask, sub, lam, delta_c in self._circuit_masks:
       if delta_c != 0:
-        if set(sub).issubset(supp):
+        if (supp_mask & sub_mask) == sub_mask:
           return (sub, lam, delta_c)
       else:
-        if set(sub[:-1]).issubset(supp):
+        if (supp_mask & bc_mask) == bc_mask:
           return (sub, lam, delta_c)
 
-    # Search on-demand within active_indices
-    indices = sorted(active_indices)
+    indices = [i for i in range(self.M) if (supp_mask >> i) & 1]
+    if len(indices) <= 1:
+      return None
+
+    # Fast O(1) circuit discovery when len(indices) > r: take nullspace of first r+1 normals
+    if HAS_FLINT and len(indices) > self.r:
+      probe = indices[: self.r + 1]
+      flat = []
+      for row in range(self.r):
+        for idx in probe:
+          flat.append(self.normals[idx][row])
+      mat = fmpz_mat(self.r, len(probe), flat)
+      null_m, nullity = mat.nullspace()
+      if nullity >= 1:
+        # Pick the sparsest nullvector column
+        best_col = min(
+            range(nullity),
+            key=lambda c: sum(1 for row in range(len(probe)) if null_m[row, c] != 0),
+        )
+        sub = tuple(probe[row] for row in range(len(probe)) if null_m[row, best_col] != 0)
+        lam = [int(null_m[row, best_col]) for row in range(len(probe)) if null_m[row, best_col] != 0]
+        if lam[0] < 0:
+          lam = [-x for x in lam]
+        # Reduce by gcd and check if minimal (if nullity == 1, already minimal!)
+        import math
+        g_lam = math.gcd(*[abs(x) for x in lam])
+        if g_lam > 1:
+          lam = [x // g_lam for x in lam]
+        delta_c = sp.cancel(sum(lam[j] * self.consts[sub[j]] for j in range(len(sub))))
+        self._add_circuit(sub, lam, delta_c)
+        if delta_c != 0 or (supp_mask & self._circuit_masks[-1][1]) == self._circuit_masks[-1][1]:
+          return (sub, lam, delta_c)
+
     max_size = min(self.r + 1, len(indices))
     compute_fn = (
         _compute_circuit_sub_flint if HAS_FLINT else _compute_circuit_sub_sympy
     )
     for size in range(2, max_size + 1):
       for sub in combinations(indices, size):
-        sub_set = set(sub)
-        if any(set(prev).issubset(sub_set) for prev, _, _ in self.circuits):
+        smask = 0
+        for i in sub:
+          smask |= 1 << i
+        if any((smask & pm) == pm for pm, _, _, _, _ in self._circuit_masks):
           continue
         res = compute_fn(sub, self.normals, self.consts, self.r)
         if res is not None:
           lam, delta_c = res
-          self.circuits.append((sub, lam, delta_c))
-          if delta_c == 0:
-            self.broken_circuits.append(set(sub[:-1]))
+          self._add_circuit(sub, lam, delta_c)
           if delta_c != 0:
-            if sub_set.issubset(supp):
-              return (sub, lam, delta_c)
-          else:
-            if set(sub[:-1]).issubset(supp):
-              return (sub, lam, delta_c)
+            return (sub, lam, delta_c)
+          if (supp_mask & self._circuit_masks[-1][1]) == self._circuit_masks[-1][1]:
+            return (sub, lam, delta_c)
     return None
+
+  def find_circuit(self, active_indices):
+    """Find and return (sub, lam, delta_c) for a circuit supported on active_indices."""
+    supp_mask = 0
+    for i in active_indices:
+      supp_mask |= 1 << i
+    return self.find_circuit_mask(supp_mask)
 
   def is_nbc(self, indices):
     """Return True if indices form an independent No-Broken-Circuit simplex."""
