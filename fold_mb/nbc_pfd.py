@@ -343,6 +343,79 @@ def _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z):
   return out
 
 
+def _canonicalize_nbc_output(arr, out):
+  """Ensure every lower-rank support |I| < r has deg_{U_k}(Q_{I,m}) = 0 under canonical completion."""
+  if not out or arr.r <= 0:
+    return out
+  from itertools import combinations
+
+  lbl_to_idx = {lbl: i for i, lbl in enumerate(arr.labels)}
+  cur = dict(out)
+  poly_key = ((), ()) if ((), ()) in cur else (() if () in cur else ((), ()))
+  if () in cur and ((), ()) in cur:
+    cur[((), ())] = sp.expand(cur.pop(()) + cur[((), ())])
+    poly_key = ((), ())
+
+  chart_cache = {}
+
+  def _get_chart(lbls):
+    if lbls in chart_cache:
+      return chart_cache[lbls]
+    supp = [lbl_to_idx[l] for l in lbls]
+    k_len = len(supp)
+    n_sub = sp.Matrix([arr.normals[i] for i in supp])
+    c_sub = sp.Matrix([arr.consts[i] for i in supp])
+    comp_indices = None
+    m_full = None
+    for comb in combinations(range(arr.r), arr.r - k_len):
+      rows_extra = []
+      for j in comb:
+        row = [0] * arr.r
+        row[j] = 1
+        rows_extra.append(row)
+      cand = sp.Matrix.vstack(n_sub, sp.Matrix(rows_extra)) if rows_extra else n_sub
+      if cand.rank() == arr.r:
+        comp_indices = comb
+        m_full = cand
+        break
+    u_syms = [sp.Symbol(f"_Uc_{i}") for i in range(k_len)]
+    rhs_vec = sp.Matrix([u_syms[s] - c_sub[s] for s in range(k_len)] + [arr.vars_z[j] for j in comp_indices])
+    z_vec = m_full.inv() * rhs_vec
+    sol = {arr.vars_z[row]: sp.expand(z_vec[row]) for row in range(arr.r)}
+    comp_vars = tuple(arr.vars_z[j] for j in comp_indices)
+    chart_cache[lbls] = (supp, u_syms, sol, comp_vars)
+    return chart_cache[lbls]
+
+  for k_len in range(arr.r - 1, 0, -1):
+    keys_k = [k for k in list(cur.keys()) if k not in ((), ((), ())) and len(k[0]) == k_len]
+    for key in keys_k:
+      expr = cur.pop(key)
+      if expr == 0:
+        continue
+      if not (expr.free_symbols & set(arr.vars_z)):
+        cur[key] = expr
+        continue
+      lbls, pows = key
+      supp, u_syms, sol, comp_vars = _get_chart(lbls)
+      p_terms = _substitute_linear_chart_fast(expr, sol, arr.vars_z, u_syms)
+      for monom, p_coeff in p_terms:
+        if p_coeff == 0:
+          continue
+        rem_lbls, rem_pows = [], []
+        leftover = p_coeff
+        for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
+          net = m_i - monom[s_idx]
+          if net > 0:
+            rem_lbls.append(arr.labels[i_arr])
+            rem_pows.append(net)
+          elif net < 0:
+            leftover = leftover * (arr.exprs[i_arr] ** (-net))
+        new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
+        cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
+
+  return {k: v for k, v in cur.items() if v != 0 and not (_numerically_zero(v) and sp.cancel(v) == 0)}
+
+
 def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto"):
   """Two-pass Gröbner-free FOLD-MB partial-fraction reduction onto the NBC basis.
 
@@ -437,6 +510,7 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
       out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
 
   t_pass2 = time.perf_counter() - t_p2_start
+  out = _canonicalize_nbc_output(arr, out)
   t_total = time.perf_counter() - t_start
   return out, t_pass1, t_pass2, t_total
 

@@ -96,7 +96,7 @@ def test_4var_planar_box_pfd():
       for (lbls, mults), c in nbc_decomp.items()
   )
   residual = _nbc_residual_exact(nbc_decomp, denom_forms, num_poly)
-  assert len(nbc_decomp) == 30
+  assert len(nbc_decomp) == 21
   assert residual == 0
 
 
@@ -396,7 +396,7 @@ def test_finite_field_crt_wang():
   nbc_modp, _, _, _ = fold_mb_nbc_reduce(
       num_4, denom_4, (z1, z2, z3, z4), backend="modp"
   )
-  assert len(nbc_modp) == 30
+  assert len(nbc_modp) == 21
   assert _nbc_residual_exact(nbc_modp, denom_4, num_4) == 0
 
   # Test rational probe evaluation
@@ -1006,6 +1006,21 @@ def test_general_mb_laporta_and_diff_eq_bubble_triangle():
       for m, c in red_tri[("J", 2, 1, 1)].items()
   )
   assert abs(T_feyn(2, 1, 1) - rhs_val) < 1e-14
+
+
+def test_canonical_nbc_uniqueness_and_lower_rank_cancellation():
+  """Verify top-down canonical chart completion eliminates lower-rank divisible numerators."""
+  z1, z2 = sp.symbols("z1 z2")
+  d_uncancelled = [("H1", z1), ("H2", z2), ("H3", z1 + z2 + 1)]
+  d_precancelled = [("H2", z2), ("H3", z1 + z2 + 1)]
+
+  ref, _, _, _ = fold_mb_nbc_reduce(z1, d_precancelled, (z1, z2), backend="sympy")
+  assert ref == {(("H2", "H3"), (1, 1)): -1, (("H2",), (1,)): 1, (("H3",), (1,)): -1}
+
+  for bk in ("flint", "modp", "sympy"):
+    res, _, _, _ = fold_mb_nbc_reduce(z1**2, d_uncancelled, (z1, z2), backend=bk)
+    assert res == ref
+
 
 
 

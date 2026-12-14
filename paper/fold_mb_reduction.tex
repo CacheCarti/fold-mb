@@ -111,17 +111,17 @@ Let $R(z) = P(z)/\prod_{i=1}^M H_i(z)^{m_i}$ with arbitrary non-negative integer
 \prod_{i=1}^M H_i(z)^{-m_i} = \frac{1}{\Delta_C}\sum_{j\in C} \lambda_j H_j(z)^{-(m_j-1)} \prod_{i\neq j} H_i(z)^{-m_i},
 \end{equation}
 strictly decreasing $\sum_{i=1}^M m_i$ by $1$. Whenever $S(m)$ contains a central broken circuit $B = C\setminus\{i_{\max}\}$ with $\Delta_C = 0$, substituting $1 = -\lambda_{i_{\max}}^{-1} H_{i_{\max}}^{-1}\sum_{j\in B}\lambda_j H_j$ replaces one power of $H_j$ ($j < i_{\max}$) by one power of $H_{i_{\max}}$, preserving $\sum m_i$ while strictly decreasing $\sum_{i=1}^M (M-i)m_i$ by $i_{\max}-j \ge 1$.
-\item \emph{Termination and affine chart cancellation (Pass~2):} Iterating Pass~1 terminates finitely on $\NBC$ supports $I$ ($|I|\le r$). For each full-rank $\NBC$ simplex $I$, inverting $N_I \in \Z^{r\times r}$ via $z = N_I^{-1}(U - c_I)$ expresses $P(z)$ in chart coordinates $U_k = H_{i_k}(z)$ once per support, cancelling numerator powers and yielding a unique canonical decomposition
+\item \emph{Termination, affine chart cancellation, and canonical completion (Pass~2):} Iterating Pass~1 terminates finitely on $\NBC$ supports $I$ ($|I|\le r$). For each $\NBC$ support $I = \{i_1,\dots,i_k\}$ ($k \le r$), fix the lexicographically first complementary coordinate tuple $z_{\mathrm{comp}(I)}$ of size $r-k$ such that $(H_{i_1},\dots,H_{i_k}, z_{\mathrm{comp}(I)})$ has full rank $r$. Expressing numerators in the chart $(U_1,\dots,U_k, z_{\mathrm{comp}(I)})$ ($U_s = H_{i_s}$) and reducing top-down from $|I|=r$ to $|I|=1$ cancels all positive $U_s$ powers into strictly smaller supports, yielding a unique canonical decomposition
 \begin{equation}\label{eq:nbc_canon}
-R(z) = \sum_{(I,m)} \frac{Q_{I,m}(z)}{\prod_{k=1}^{|I|} H_{i_k}(z)^{m_k}}, \qquad m_k \ge 1,\quad H_{i_k} \nmid Q_{I,m}(z),
+R(z) = \sum_{(I,m)} \frac{Q_{I,m}(z_{\mathrm{comp}(I)})}{\prod_{k=1}^{|I|} H_{i_k}(z)^{m_k}}, \qquad m_k \ge 1,\quad \deg_{U_k}(Q_{I,m}) = 0,
 \end{equation}
-independent of move execution order.
+unique for the fixed ordering $\prec$ and canonical completion $z_{\mathrm{comp}(I)}$, and independent of Pass~1 move execution order or pre-cancelled numerator factors.
 \item \emph{Lazy nullspace and $61$-bit modular reconstruction:} Minimal circuits on active supports are discovered lazily via \texttt{fmpz\_mat.nullspace()}, and Pass~2 chart compositions execute either over $\Q$ via \texttt{fmpq\_mpoly.compose} or in $64$-bit word arithmetic over $61$-bit primes $p_s < 2^{61}$ via \texttt{nmod\_mpoly}, certified against an independent prime via CRT and Wang rational reconstruction.
 \end{enumerate}
 \end{theorem}
 
 \begin{proof}
-At every Pass~1 step, $\Phi(m)$ drops strictly in $(\Z_{\ge 0}^2, <_{\mathrm{lex}})$: either $\sum m_i$ drops by $1$ via~\eqref{eq:move_b}, or $\sum m_i$ is constant and $\sum (M-i)m_i$ drops by $i_{\max}-j \ge 1$. Thus Pass~1 terminates finitely on $\NBC$ bases $I$ of $\widehat{\mathcal{A}}$. Completing $U_k = H_{i_k}(z)$ ($i_k\in I$) to an affine chart on $\K^r$ cancels all divisible factors uniquely. By the Orlik--Terao / Varchenko--Gel'fand basis theorem for localized hyperplane rings~\cite{OrlikTerao1992}, the reduced Laurent monomials supported on $\NBC(\widehat{\mathcal{A}})$ are linearly independent over $\K$, establishing uniqueness and order-independence. Under CRT + Wang reconstruction, every $a/b\in\Q$ is uniquely recovered once $2|a|b < \prod_s p_s$ and verified against $p_{\mathrm{ver}}$.
+At every Pass~1 step, $\Phi(m)$ drops strictly in $(\Z_{\ge 0}^2, <_{\mathrm{lex}})$: either $\sum m_i$ drops by $1$ via~\eqref{eq:move_b}, or $\sum m_i$ is constant and $\sum (M-i)m_i$ drops by $i_{\max}-j \ge 1$. Thus Pass~1 terminates finitely on $\NBC$ bases $I$ of $\widehat{\mathcal{A}}$. Completing $(U_{i_1},\dots,U_{i_k})$ by $z_{\mathrm{comp}(I)}$ to an affine chart on $\K^r$ and reducing top-down from $|I|=r$ to $|I|=1$ eliminates every $U_s$-divisible power into strictly smaller supports, leaving $Q_{I,m} \in \K[z_{\mathrm{comp}(I)}]$ (constant in $\K$ when $|I|=r$). By the Orlik--Terao / Varchenko--Gel'fand basis theorem for localized hyperplane rings~\cite{OrlikTerao1992}, the reduced Laurent monomials $\bigl(\prod_{k\in I} H_k^{-m_k}\bigr) \prod_{j\in \mathrm{comp}(I)} z_j^{a_j}$ supported on $\NBC(\widehat{\mathcal{A}})$ are linearly independent over $\K$, establishing uniqueness (for fixed $\prec$ and completion rule) and invariance under Pass~1 move order and pre-cancelled factors. Under CRT + Wang reconstruction, every $a/b\in\Q$ is uniquely recovered once $2|a|b < \prod_s p_s$ and verified against $p_{\mathrm{ver}}$.
 \end{proof}
 
 \begin{remark}[Comparison with \texttt{LinApart3} and \texttt{MultivariateApart}]
@@ -286,7 +286,7 @@ Table~\ref{tab:benchmarks} reports wall-clock timings and exact/numerical verifi
 Topology / Benchmark & $r$ & \textsc{FOLD--MB} & Lex GB & Grevlex GB & Verification Check \\
 \midrule
 Off-shell $3$-mass sunset PFD ($M=4$) & $3$ & $0.0334\,\mathrm{s}$ (CRT) & $0.0626\,\mathrm{s}$ & $0.0460\,\mathrm{s}$ & Residual $= 0$ ($8$ $\NBC$ terms) \\
-Massive $2$-loop planar box PFD ($M=5$) & $4$ & $0.2102\,\mathrm{s}$ (FLINT) & $0.7396\,\mathrm{s}$ & $1.3533\,\mathrm{s}$ & Residual $= 0$ ($30$ $\NBC$ terms) \\
+Massive $2$-loop planar box PFD ($M=5$) & $4$ & $0.2102\,\mathrm{s}$ (FLINT) & $0.7396\,\mathrm{s}$ & $1.3533\,\mathrm{s}$ & Residual $= 0$ ($21$ $\NBC$ terms) \\
 Coupled $6$-fold arrangement ($M=8$) & $6$ & $0.4671\,\mathrm{s}$ (CRT) & $2.0984\,\mathrm{s}$ & $>4\,\mathrm{s}$ (t/o) & Residual $= 0$ ($100$ $\NBC$ terms) \\
 Sparse $7$-fold arrangement ($M=9$) & $7$ & $0.1100\,\mathrm{s}$ (CRT) & --- & --- & Residual $= 0$ ($18$ $\NBC$ terms) \\
 Sparse $8$-fold arrangement ($M=10$) & $8$ & $0.1626\,\mathrm{s}$ (CRT) & --- & --- & Residual $= 0$ ($36$ $\NBC$ terms) \\
