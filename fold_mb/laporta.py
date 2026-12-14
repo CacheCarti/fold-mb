@@ -4,6 +4,8 @@ from sympy.polys.matrices import DomainMatrix
 from scipy import integrate
 import numpy as np
 import scipy.linalg
+from .nbc_pfd import fold_mb_nbc_reduce
+from .mb_shift_algebra import generate_sunset_mb_shift_equations
 
 
 MASTERS = [
@@ -15,12 +17,15 @@ MASTERS = [
 
 
 def reduce_sunset_mb_rhs_fold(num_poly, nu1, nu2, nu3, d, z1, z2):
-  """Compatibility helper for the paper's operator notation.
-
-  The full solver below uses the equivalent momentum-space IBP lattice.  This
-  helper is retained as a lightweight symbolic notebook utility.
-  """
-  return {("raw", sp.expand(num_poly), nu1, nu2, nu3): sp.Integer(1)}
+  """Reduce a sunset Mellin-Barnes rational multiplier via FOLD-MB NBC PFD."""
+  nu = nu1 + nu2 + nu3
+  H3m = d / 2 - nu1 - z1 - 1
+  H4m = d / 2 - nu2 - z2 - 1
+  H6m = nu - d + z1 + z2 - 1
+  H7m = nu1 + nu2 - d / 2 + z1 + z2 - 1
+  denom_forms = [("H3m", H3m), ("H4m", H4m), ("H6m", H6m), ("H7m", H7m)]
+  nbc_dict, _, _, _ = fold_mb_nbc_reduce(num_poly, denom_forms, (z1, z2))
+  return nbc_dict
 
 
 def _positive_compositions(n, k):
@@ -30,47 +35,6 @@ def _positive_compositions(n, k):
   for x in range(1, n - k + 2):
     for rest in _positive_compositions(n - x, k - 1):
       yield (x,) + rest
-
-
-def _operator_table():
-  # Entries are coefficients of q=(k^2,l^2,k.l) in v.grad(D1,D2,D3).
-  return [
-      ("kk", 1, [(2, 0, 0), (0, 0, 0), (2, 0, 2)]),
-      ("kl", 0, [(0, 0, 2), (0, 0, 0), (0, 2, 2)]),
-      ("lk", 0, [(0, 0, 0), (0, 0, 2), (2, 0, 2)]),
-      ("ll", 1, [(0, 0, 0), (0, 2, 0), (0, 2, 2)]),
-  ]
-
-
-def _ibp_terms(nu, op, d, mass2):
-  """Exact coefficient map of one vacuum-sunset IBP identity."""
-  _, div, qrows = op
-  a, b, c = mass2
-  q_to_d = (
-      ((1, 0, 0), -a),
-      ((0, 1, 0), -b),
-      ((-sp.Rational(1, 2), -sp.Rational(1, 2), sp.Rational(1, 2)), (a + b - c) / 2),
-  )
-  out = {nu: sp.Integer(div) * d}
-  for j in range(3):
-    w = qrows[j]
-    adc = [sum(w[q] * q_to_d[q][0][i] for q in range(3)) for i in range(3)]
-    const = sum(w[q] * q_to_d[q][1] for q in range(3))
-    tt = list(nu)
-    tt[j] += 1
-    key = tuple(tt)
-    out[key] = sp.expand(out.get(key, 0) - nu[j] * const)
-    for ii in range(3):
-      if adc[ii] == 0:
-        continue
-      tt = list(nu)
-      tt[j] += 1
-      tt[ii] -= 1
-      if tt[ii] < 0:
-        raise ValueError("inverse index generated outside positive seeds")
-      key = tuple(tt)
-      out[key] = sp.expand(out.get(key, 0) - nu[j] * adc[ii])
-  return {k: sp.expand(v) for k, v in out.items() if sp.expand(v) != 0}
 
 
 def _tadpole_ratio(n, mass2, d):
@@ -95,39 +59,57 @@ def _boundary_to_master(nu, mass2, d):
 
 def _independent_columns_numeric(mat):
   q, r, piv = scipy.linalg.qr(mat, pivoting=True, mode="economic")
-  rank = int(np.sum(np.abs(np.diag(r)) > max(mat.shape) * np.finfo(float).eps * abs(r[0, 0])))
+  rank = int(
+      np.sum(np.abs(np.diag(r)) > max(mat.shape) * np.finfo(float).eps * abs(r[0, 0]))
+  )
   return sorted(int(x) for x in piv[:rank]), rank
 
 
-def build_and_solve_sunset_laporta(max_extra_dots=2):
-  """Generate and solve the sparse IBP/Laporta lattice for the sunset family.
 
-  The algebra is exact at the rational verification point
-  ``d=5/2, (m1^2,m2^2,m3^2)=(1.3,2.7,4.1)``.  Numerical pivoting is used only
-  to select independent rows and columns; the final row combinations are
-  computed by exact rational LU elimination.
+def build_and_solve_sunset_laporta(
+    max_extra_dots=2, symbolic=False, d_val=None, mass2_vals=None
+):
+  """Generate and solve the sparse Laporta system from pure MB shift algebra.
+
+  Uses Lemma 2.1 Mellin-Barnes parameter/contour shift identities reduced onto
+  the canonical NBC basis via ``fold_mb_nbc_reduce``.
+
+  Parameters:
+      max_extra_dots: Maximum total extra propagator dots above (1, 1, 1).
+      symbolic: If True, solves over symbolic QQ(d, m1_sq, m2_sq, m3_sq) via
+          DomainMatrix. If False, solves at exact rational point ``d_val``,
+          ``mass2_vals`` (defaults to d=5/2, m^2=(13/10, 27/10, 41/10)).
   """
   t0 = time.perf_counter()
-  d = sp.Rational(5, 2)
-  mass2 = (sp.Rational(13, 10), sp.Rational(27, 10), sp.Rational(41, 10))
+  if symbolic:
+    d = sp.Symbol("d")
+    mass2 = sp.symbols("m1_sq m2_sq m3_sq")
+  else:
+    d = sp.Rational(5, 2) if d_val is None else d_val
+    mass2 = (
+        (sp.Rational(13, 10), sp.Rational(27, 10), sp.Rational(41, 10))
+        if mass2_vals is None
+        else tuple(mass2_vals)
+    )
+
   target_total = 3 + max_extra_dots
 
   seeds = []
   for total in range(3, target_total + 1):
     seeds.extend(tuple(x) for x in _positive_compositions(total, 3))
   positive = []
-  for total in range(3, target_total + 2):
+  for total in range(4, target_total + 2):
     positive.extend(tuple(x) for x in _positive_compositions(total, 3))
 
-  # Master columns are internally ordered as full topology + three subsectors.
   internal_masters = [(1, 1, 1), (1, 1, 0), (1, 0, 1), (0, 1, 1)]
   unknowns = positive + internal_masters
   col = {u: i for i, u in enumerate(unknowns)}
   rows = []
+
   for seed in seeds:
-    for op in _operator_table():
+    for eq in generate_sunset_mb_shift_equations(seed, d, mass2):
       row = [sp.Integer(0) for _ in unknowns]
-      for tt, val in _ibp_terms(seed, op, d, mass2).items():
+      for tt, val in eq.items():
         bc, bm = _boundary_to_master(tt, mass2, d)
         if bm is None:
           continue
@@ -145,43 +127,68 @@ def build_and_solve_sunset_laporta(max_extra_dots=2):
   npos = len(positive)
   B = mat[:, :npos]
   C = mat[:, npos:]
-  Bnp = np.array([[float(x) for x in row] for row in B.tolist()], dtype=float)
+
+  if symbolic:
+    probe = {d: 2.5, mass2[0]: 1.3, mass2[1]: 2.7, mass2[2]: 4.1}
+    Bnp = np.array(
+        [[float(x.subs(probe)) for x in row] for row in B.tolist()], dtype=float
+    )
+  else:
+    Bnp = np.array([[float(x) for x in row] for row in B.tolist()], dtype=float)
 
   eq_rows, rank = _independent_columns_numeric(Bnp.T)
   Bsel = B[eq_rows, :]
   Csel = C[eq_rows, :]
-  Bsel_np = np.array([[float(x) for x in row] for row in Bsel.tolist()], dtype=float)
-  pos_rows, rank2 = _independent_columns_numeric(Bsel_np)
-  if rank2 != rank:
-    raise RuntimeError("inconsistent independent-row ranks in Laporta lattice")
 
   reductions = {}
-  for total in range(4, target_total + 1):
-    for target in _positive_compositions(total, 3):
-      target = tuple(target)
-      ti = unknowns.index(target)
-      e = sp.zeros(npos, 1)
-      e[ti] = 1
-      square = Bsel.T[pos_rows, :]
-      rhs = e[pos_rows, :]
-      w = square.LUsolve(rhs)
-      residual = Bsel.T * w - e
-      if any(sp.expand(x) != 0 for x in residual):
-        raise RuntimeError(f"target {target} outside Laporta row space")
-      coeffs = -(Csel.T * w)
-      expr_map = {}
-      # Convert internal order to the public ordering in MASTERS.
-      for internal, public in zip(internal_masters, MASTERS):
-        j = internal_masters.index(internal)
-        coeff = sp.cancel(coeffs[j])
-        if coeff != 0:
-          expr_map[public] = coeff
-      reductions[("J", *target)] = expr_map
+  if symbolic:
+    dm_B = DomainMatrix.from_Matrix(Bsel).to_field()
+    dm_C = DomainMatrix.from_Matrix(Csel).to_field()
+    dm_B, dm_C = dm_B.unify(dm_C)
+    sol_dm = dm_B.lu_solve(-dm_C)
+    for total in range(4, target_total + 1):
+      for target in _positive_compositions(total, 3):
+        target = tuple(target)
+        ti = positive.index(target)
+        expr_map = {}
+        for j, public in enumerate(MASTERS):
+          coeff = sol_dm[ti, j].element.as_expr()
+          if coeff != 0:
+            expr_map[public] = sp.factor(coeff)
+        reductions[("J", *target)] = expr_map
+  else:
+    Bsel_np = np.array(
+        [[float(x) for x in row] for row in Bsel.tolist()], dtype=float
+    )
+    pos_rows, rank2 = _independent_columns_numeric(Bsel_np)
+    if rank2 != rank:
+      raise RuntimeError("inconsistent independent-row ranks in Laporta lattice")
+
+    for total in range(4, target_total + 1):
+      for target in _positive_compositions(total, 3):
+        target = tuple(target)
+        ti = unknowns.index(target)
+        e = sp.zeros(npos, 1)
+        e[ti] = 1
+        square = Bsel.T[pos_rows, :]
+        rhs = e[pos_rows, :]
+        w = square.LUsolve(rhs)
+        residual = Bsel.T * w - e
+        if any(sp.expand(x) != 0 for x in residual):
+          raise RuntimeError(f"target {target} outside Laporta row space")
+        coeffs = -(Csel.T * w)
+        expr_map = {}
+        for internal, public in zip(internal_masters, MASTERS):
+          j = internal_masters.index(internal)
+          coeff = sp.cancel(coeffs[j])
+          if coeff != 0:
+            expr_map[public] = coeff
+        reductions[("J", *target)] = expr_map
 
   t_solve = time.perf_counter() - t1
-  # Keep a DomainMatrix artifact for users who inspect the sparse exact system.
   build_and_solve_sunset_laporta.last_domain_matrix = DomainMatrix.from_Matrix(mat)
   return reductions, len(rows), len(unknowns), t_gen, t_solve
+
 
 
 def verify_sunset_numerical_d52(reductions):
