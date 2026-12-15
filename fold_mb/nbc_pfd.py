@@ -516,8 +516,8 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
     return None
 
   try:
-    from ._accel import HAS_NUMBA, pass1_heap_peel_modp_jit, pass1_heap_peel_wide_modp_jit
-    if not HAS_NUMBA:
+    from ._accel import HAS_CPP_CORE, HAS_NUMBA, _core, pass1_heap_peel_modp_jit, pass1_heap_peel_wide_modp_jit
+    if not HAS_NUMBA and not HAS_CPP_CORE:
       return None
     import numpy as np
     from .finite_field import PRIMES_61, crt_pair, wang_rational_reconstruct
@@ -570,10 +570,18 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
         for k in range(len(sub) - 1):
           step_coeffs[ci, k] = ((-int(lam[k])) * inv_lm) % p_mod
     if not use_wide:
-      lk, lv = pass1_heap_peel_modp_jit(
-          init_key, M, bits_per_entry, n_circ,
-          sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
-      )
+      if HAS_CPP_CORE:
+        lk, lv = _core.pass1_heap_peel_modp(
+            int(init_key), int(M), int(bits_per_entry), int(n_circ),
+            sub_masks.tolist(), bc_masks.tolist(), is_affine.tolist(),
+            circ_lens.tolist(), circ_indices.reshape(-1).tolist(),
+            step_coeffs.reshape(-1).tolist(), int(max_clen), int(p_mod),
+        )
+      else:
+        lk, lv = pass1_heap_peel_modp_jit(
+            init_key, M, bits_per_entry, n_circ,
+            sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
+        )
       return {int(k): int(v) for k, v in zip(lk, lv) if v != 0}
     ost, ov = pass1_heap_peel_wide_modp_jit(
         init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,

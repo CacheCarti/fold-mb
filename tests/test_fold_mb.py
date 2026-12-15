@@ -1831,6 +1831,22 @@ def test_v15_class3_desnanot_jacobi_pentabox_and_sparse_gluing():
 
 
 
+def test_v15_cpp_core_or_numba_equivalence():
+  """Verify C++ Core (when compiled) matches Numba LLVM and Python ground truth exactly."""
+  from fold_mb._accel import HAS_CPP_CORE, HAS_NUMBA, _core, invmod_61, mulmod_61
+  from fold_mb.finite_field import PRIMES_61
+
+  p = PRIMES_61[0]
+  a, b = 1234567890123456789, 987654321098765432
+  res_nb = mulmod_61(a, b, p)
+  assert (a * b) % p == res_nb
+  assert (a * invmod_61(a, p)) % p == 1
+
+  if HAS_CPP_CORE:
+    assert _core.mulmod_61(a, b, p) == res_nb
+    assert _core.invmod_61(a, p) == invmod_61(a, p)
+
+
 def test_v15_batch2_raw_wide_jit_and_hexagon_twistor():
   """Verify Batch 2: return_raw=True, M=29 wide Pass 1 JIT, and 6-point hexagon momentum twistor map."""
   from fold_mb.linearizing_lift import hexagon_momentum_twistor_map

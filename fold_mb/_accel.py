@@ -8,6 +8,18 @@ Accelerates the three core computational bottlenecks without C-compiler build fr
 Falls back cleanly if numba is unavailable.
 """
 
+try:
+  from . import _core
+  HAS_CPP_CORE = True
+except ImportError:
+  try:
+    import fold_core as _core
+    HAS_CPP_CORE = True
+  except ImportError:
+    _core = None
+    HAS_CPP_CORE = False
+
+
 import numpy as np
 
 try:

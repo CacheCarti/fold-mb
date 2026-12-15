@@ -329,8 +329,20 @@ def _peel_1d_linear_modp(
   bpe = 4 if (sum_m < 16 and K <= 13) else (5 if (sum_m < 32 and K <= 11) else 0)
   if bpe > 0 and K >= 1:
     try:
-      from ._accel import HAS_NUMBA, peel_1d_linear_modp_jit
-      if HAS_NUMBA:
+      from ._accel import HAS_CPP_CORE, HAS_NUMBA, _core, peel_1d_linear_modp_jit
+      if HAS_CPP_CORE:
+        pa, lg = _core.peel_1d_linear_modp(num_mod, lin_cs, lin_ms, bpe, int(p))
+        while len(pa) > 1 and pa[-1] == 0:
+          pa.pop()
+        stride = max(lin_ms) + 1
+        lin_gammas = {
+            (j, s_pw): int(lg[j * stride + s_pw])
+            for j in range(K)
+            for s_pw in range(1, lin_ms[j] + 1)
+            if lg[j * stride + s_pw] != 0
+        }
+        return pa, lin_gammas
+      elif HAS_NUMBA:
         import numpy as np
         pa, lg = peel_1d_linear_modp_jit(
             np.asarray(num_mod, dtype=np.int64),

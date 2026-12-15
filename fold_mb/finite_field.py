@@ -933,8 +933,11 @@ class SparseModPMatrix:
 
   def matvec(self, v):
     try:
-      from ._accel import HAS_NUMBA, csr_matvec_modp_jit
-      if HAS_NUMBA and self.nnz >= 128:
+      from ._accel import HAS_CPP_CORE, HAS_NUMBA, _core, csr_matvec_modp_jit
+      if HAS_CPP_CORE and self.nnz >= 128:
+        rp, ci, va = self._ensure_csr()
+        return _core.csr_matvec_modp(self.n_rows, rp.tolist(), ci.tolist(), va.tolist(), list(v), self.p)
+      elif HAS_NUMBA and self.nnz >= 128:
         import numpy as np
         rp, ci, va = self._ensure_csr()
         v_arr = np.asarray(v, dtype=np.int64)
@@ -952,8 +955,11 @@ class SparseModPMatrix:
 
   def rmatvec(self, u):
     try:
-      from ._accel import HAS_NUMBA, csr_matvec_modp_jit
-      if HAS_NUMBA and self.nnz >= 128:
+      from ._accel import HAS_CPP_CORE, HAS_NUMBA, _core, csr_matvec_modp_jit
+      if HAS_CPP_CORE and self.nnz >= 128:
+        cp, ri, va = self._ensure_csc()
+        return _core.csr_matvec_modp(self.n_cols, cp.tolist(), ri.tolist(), va.tolist(), list(u), self.p)
+      elif HAS_NUMBA and self.nnz >= 128:
         import numpy as np
         cp, ri, va = self._ensure_csc()
         u_arr = np.asarray(u, dtype=np.int64)
@@ -978,8 +984,10 @@ def berlekamp_massey_modp(seq, p):
   for all k >= L.
   """
   try:
-    from ._accel import HAS_NUMBA, berlekamp_massey_modp_jit
-    if HAS_NUMBA and len(seq) >= 32:
+    from ._accel import HAS_CPP_CORE, HAS_NUMBA, _core, berlekamp_massey_modp_jit
+    if HAS_CPP_CORE and len(seq) >= 32:
+      return _core.berlekamp_massey_modp(list(seq), int(p))
+    elif HAS_NUMBA and len(seq) >= 32:
       import numpy as np
       return berlekamp_massey_modp_jit(np.asarray(seq, dtype=np.int64), int(p)).tolist()
   except Exception:
