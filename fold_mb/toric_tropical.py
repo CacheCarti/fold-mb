@@ -909,6 +909,49 @@ def _integrate_minkowski_cone(
       if a_f[e] != 0:
         n_shifted[e].append((y_exp, a_f, float(a_f[e]) * c_f))
 
+  n_quad = len(nodes)
+  grid_sz = 1
+  for a_j in a_exps:
+    grid_sz *= n_quad if a_j > 0 else n_quad + (-a_j + 1)
+
+  if grid_sz <= 150000:
+    try:
+      from ._accel import HAS_NUMBA, integrate_tropical_cone_minkowski_jit
+      if HAS_NUMBA:
+        min_pow = -sum(1 for a_j in a_exps if a_j <= 0) - 1
+        s_ye = np.array([ye for ye, _, _ in signed_terms], dtype=np.int64)
+        s_ae = np.array([am for _, am, _ in signed_terms], dtype=np.int64)
+        s_co = np.array([float(c) for _, _, c in signed_terms], dtype=np.float64)
+        d_ye = np.array([ye for ye, _, _ in d_shifted], dtype=np.int64)
+        d_ae = np.array([am for _, am, _ in d_shifted], dtype=np.int64)
+        d_co = np.array([float(c) for _, _, c in d_shifted], dtype=np.float64)
+        n_ptr_l = [0]
+        n_ye_l, n_ae_l, n_co_l = [], [], []
+        for e in range(n_dim):
+          for ye, am, c in n_shifted[e]:
+            n_ye_l.append(ye)
+            n_ae_l.append(am)
+            n_co_l.append(float(c))
+          n_ptr_l.append(len(n_ye_l))
+        n_ye_arr = np.array(n_ye_l, dtype=np.int64) if n_ye_l else np.zeros((0, n_dim), dtype=np.int64)
+        n_ae_arr = np.array(n_ae_l, dtype=np.int64) if n_ae_l else np.zeros((0, n_dim), dtype=np.int64)
+        n_co_arr = np.array(n_co_l, dtype=np.float64) if n_co_l else np.zeros(0, dtype=np.float64)
+        res_arr = integrate_tropical_cone_minkowski_jit(
+            n_dim, d0_half, float(deform_lambda), np.asarray(nu_vals, dtype=np.float64),
+            s_ye, s_ae, s_co, d_ye, d_ae, d_co,
+            np.array(n_ptr_l, dtype=np.int64), n_ye_arr, n_ae_arr, n_co_arr,
+            np.array(a_exps, dtype=np.int64), np.array(b_exps, dtype=np.float64),
+            np.asarray(nodes, dtype=np.float64), np.asarray(weights, dtype=np.float64),
+            min_pow, internal_max_pow,
+        )
+        return {
+            min_pow + idx: complex(res_arr[idx]) * float(g_idx)
+            for idx in range(len(res_arr))
+            if abs(res_arr[idx]) > 1e-16
+        }
+    except Exception:
+      pass
+
   def _c_add(a: Dict[int, complex], b: Dict[int, complex]) -> Dict[int, complex]:
     out = dict(a)
     for p, v in b.items():

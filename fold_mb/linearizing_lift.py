@@ -324,6 +324,33 @@ def _peel_1d_linear_modp(
     p: int,
 ) -> Tuple[List[int], Dict[Tuple[int, int], int]]:
   """1D linear NBC circuit peeling over F_p + (x + c_j)-adic division."""
+  K = len(lin_cs)
+  sum_m = sum(lin_ms)
+  bpe = 4 if (sum_m < 16 and K <= 13) else (5 if (sum_m < 32 and K <= 11) else 0)
+  if bpe > 0 and K >= 1:
+    try:
+      from ._accel import HAS_NUMBA, peel_1d_linear_modp_jit
+      if HAS_NUMBA:
+        import numpy as np
+        pa, lg = peel_1d_linear_modp_jit(
+            np.asarray(num_mod, dtype=np.int64),
+            np.asarray(lin_cs, dtype=np.int64),
+            np.asarray(lin_ms, dtype=np.int64),
+            bpe,
+            int(p),
+        )
+        poly_acc = pa.tolist()
+        while len(poly_acc) > 1 and poly_acc[-1] == 0:
+          poly_acc.pop()
+        lin_gammas = {
+            (j, s_pw): int(lg[j, s_pw])
+            for j in range(K)
+            for s_pw in range(1, lin_ms[j] + 1)
+            if lg[j, s_pw] != 0
+        }
+        return poly_acc, lin_gammas
+    except Exception:
+      pass
   active = {tuple(lin_ms): 1}
   leaves: Dict[Tuple[int, int], int] = {}
 

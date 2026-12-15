@@ -304,28 +304,57 @@ def baikov_maximal_cut_isp_syzygies(
   w_cut = [[sp.expand(psi_vec[e].subs(sub)) for _, psi_vec, _ in gens] for e in sorted(cut_set)]
   psi_isp_sub = [[sp.expand(psi_vec[a].subs(sub)) for a in isp_indices] for _, psi_vec, _ in gens]
   psi0_sub = [sp.expand(psi_0.subs(sub)) for _, _, psi_0 in gens]
+  n_isp = len(isp_vars)
 
+  def _to_exp_dict(expr):
+    if expr == 0:
+      return {}
+    if n_isp == 0:
+      return {(): sp.Rational(expr)}
+    p_obj = sp.Poly(expr, *isp_vars)
+    return {tuple(int(e) for e in m): sp.Rational(c) for m, c in p_obj.terms() if c != 0}
+
+  w_terms = [[_to_exp_dict(w_cut[r][g]) for g in range(n_gens)] for r in range(len(cut_set))]
   b_cut = sp.expand(g_mat.subs(sub).det()) if verify else None
   db_cut = [sp.diff(b_cut, z) for z in isp_vars] if b_cut is not None else None
 
-  def _isp_monoms_deg(d: int) -> List[sp.Expr]:
+  use_flint_ver = verify and HAS_FLINT_MODP and n_isp > 0 and b_cut is not None
+  if use_flint_ver:
+    try:
+      import flint
+      isp_ctx = flint.fmpq_mpoly_ctx.get(tuple(str(z) for z in isp_vars), "degrevlex")
+      isp_zero = isp_ctx.from_dict({})
+      b_cut_mp = _sympy_to_flint_mpoly(b_cut, isp_ctx, isp_vars)
+      db_cut_mp = [_sympy_to_flint_mpoly(d_e, isp_ctx, isp_vars) for d_e in db_cut]
+      psi_isp_mp = [[_sympy_to_flint_mpoly(psi_isp_sub[g][k], isp_ctx, isp_vars) for k in range(n_isp)] for g in range(n_gens)]
+      psi0_mp = [_sympy_to_flint_mpoly(psi0_sub[g], isp_ctx, isp_vars) for g in range(n_gens)]
+    except Exception:
+      use_flint_ver = False
+
+  def _isp_monom_exps_deg(d: int) -> List[Tuple[int, ...]]:
+    if n_isp == 0:
+      return [()] if d == 0 else []
     if d == 0:
-      return [sp.Integer(1)]
-    if not isp_vars:
-      return []
-    return [prod(c) for c in combinations_with_replacement(isp_vars, d)]
+      return [(0,) * n_isp]
+    out_e = []
+    for comb in combinations_with_replacement(range(n_isp), d):
+      ex = [0] * n_isp
+      for idx in comb:
+        ex[idx] += 1
+      out_e.append(tuple(ex))
+    return out_e
 
   all_syzygies: List[Tuple[List[sp.Expr], sp.Expr]] = []
   syz_coeffs_by_deg: Dict[int, List[Tuple[int, List[sp.Rational]]]] = {}
-  monoms_up_to: List[sp.Expr] = []
-  monom_to_idx: Dict[sp.Expr, int] = {}
+  monoms_up_to: List[Tuple[int, ...]] = []
+  monom_to_idx: Dict[Tuple[int, ...], int] = {}
   p0 = PRIMES_61[0]
 
   for cur_deg in range(0, max_deg + 1):
-    new_mons = _isp_monoms_deg(cur_deg)
-    for m in new_mons:
-      monom_to_idx[m] = len(monoms_up_to)
-      monoms_up_to.append(m)
+    new_mons = _isp_monom_exps_deg(cur_deg)
+    for m_e in new_mons:
+      monom_to_idx[m_e] = len(monoms_up_to)
+      monoms_up_to.append(m_e)
     n_mon = len(monoms_up_to)
     n_cols = n_gens * n_mon
 
@@ -333,20 +362,15 @@ def baikov_maximal_cut_isp_syzygies(
     for r_cut_idx in range(len(cut_set)):
       monom_map: Dict[Tuple[int, ...], List[sp.Rational]] = {}
       for g_idx in range(n_gens):
-        w_ec = w_cut[r_cut_idx][g_idx]
-        if w_ec == 0:
+        wt_dict = w_terms[r_cut_idx][g_idx]
+        if not wt_dict:
           continue
-        for m_idx, mon in enumerate(monoms_up_to):
-          term = sp.expand(mon * w_ec)
+        for m_idx, m_e in enumerate(monoms_up_to):
           col = g_idx * n_mon + m_idx
-          if not isp_vars:
-            row = monom_map.setdefault((), [sp.Rational(0)] * n_cols)
-            row[col] += sp.Rational(term)
-          else:
-            poly = sp.Poly(term, *isp_vars)
-            for exp_tup, c_val in poly.terms():
-              row = monom_map.setdefault(exp_tup, [sp.Rational(0)] * n_cols)
-              row[col] += sp.Rational(c_val)
+          for w_exp, w_c in wt_dict.items():
+            tot_e = tuple(m_e[k] + w_exp[k] for k in range(n_isp))
+            row = monom_map.setdefault(tot_e, [sp.Rational(0)] * n_cols)
+            row[col] += w_c
       for row in monom_map.values():
         if any(v != 0 for v in row):
           eq_rows_q.append(row)
@@ -361,15 +385,16 @@ def baikov_maximal_cut_isp_syzygies(
       if not prev_items:
         continue
       shift_d = cur_deg - prev_deg
-      for sh_mon in _isp_monoms_deg(shift_d) if shift_d >= 1 else [sp.Integer(1)]:
+      for sh_e in _isp_monom_exps_deg(shift_d) if shift_d >= 1 else [(0,) * n_isp if n_isp else ()]:
         for p_nmon, pvec in prev_items:
           r_red = [0] * n_cols
           for g_idx in range(n_gens):
             for pm_idx in range(p_nmon):
               qv = pvec[g_idx * p_nmon + pm_idx]
               if qv != 0:
-                prod_m = sp.expand(sh_mon * monoms_up_to[pm_idx])
-                new_m_idx = monom_to_idx[prod_m]
+                pm_e = monoms_up_to[pm_idx]
+                prod_e = tuple(sh_e[k] + pm_e[k] for k in range(n_isp))
+                new_m_idx = monom_to_idx[prod_e]
                 r_red[g_idx * n_mon + new_m_idx] = (
                     int(qv.p) * pow(int(qv.q) % p0, p0 - 2, p0)
                 ) % p0
@@ -380,19 +405,69 @@ def baikov_maximal_cut_isp_syzygies(
     syz_coeffs_by_deg[cur_deg] = [(n_mon, v) for v in minimal_q]
 
     for coeffs in minimal_q:
-      phi_isp = [sp.Integer(0)] * len(isp_indices)
-      phi_0 = sp.Integer(0)
-      for g_idx in range(n_gens):
-        p_ij = sp.expand(sum(coeffs[g_idx * n_mon + m_idx] * monoms_up_to[m_idx] for m_idx in range(n_mon)))
-        if p_ij == 0:
-          continue
-        for k_pos in range(len(isp_indices)):
-          phi_isp[k_pos] = sp.expand(phi_isp[k_pos] + p_ij * psi_isp_sub[g_idx][k_pos])
-        phi_0 = sp.expand(phi_0 + p_ij * psi0_sub[g_idx])
-      if verify and b_cut is not None:
-        id_res = sum(phi_isp[k] * db_cut[k] for k in range(len(isp_indices))) + phi_0 * b_cut
-        if sp.expand(id_res) != 0:
+      if use_flint_ver:
+        phi_isp_mp = [isp_zero] * n_isp
+        phi0_mp = isp_zero
+        for g_idx in range(n_gens):
+          p_dict = {}
+          for m_idx in range(n_mon):
+            qv = coeffs[g_idx * n_mon + m_idx]
+            if qv != 0:
+              p_dict[monoms_up_to[m_idx]] = flint.fmpq(int(qv.p), int(qv.q))
+          if not p_dict:
+            continue
+          p_mp = isp_ctx.from_dict(p_dict)
+          for k_pos in range(n_isp):
+            if psi_isp_mp[g_idx][k_pos] != isp_zero:
+              phi_isp_mp[k_pos] = phi_isp_mp[k_pos] + p_mp * psi_isp_mp[g_idx][k_pos]
+          if psi0_mp[g_idx] != isp_zero:
+            phi0_mp = phi0_mp + p_mp * psi0_mp[g_idx]
+        id_mp = phi0_mp * b_cut_mp
+        for k_pos in range(n_isp):
+          id_mp = id_mp + phi_isp_mp[k_pos] * db_cut_mp[k_pos]
+        if not id_mp.is_zero():
           raise RuntimeError("Maximal-cut ISP Baikov syzygy identity failed on B_cut.")
+        phi_isp = [_flint_mpoly_to_sympy(pm, isp_vars) for pm in phi_isp_mp]
+        phi_0 = _flint_mpoly_to_sympy(phi0_mp, isp_vars)
+      else:
+        phi_isp_dicts = [{} for _ in range(n_isp)]
+        phi0_d = {}
+        psi_isp_terms = [[_to_exp_dict(psi_isp_sub[g][k]) for k in range(n_isp)] for g in range(n_gens)]
+        psi0_terms = [_to_exp_dict(psi0_sub[g]) for g in range(n_gens)]
+        for g_idx in range(n_gens):
+          for m_idx in range(n_mon):
+            qv = coeffs[g_idx * n_mon + m_idx]
+            if qv == 0:
+              continue
+            m_e = monoms_up_to[m_idx]
+            for k_pos in range(n_isp):
+              for pe, pc in psi_isp_terms[g_idx][k_pos].items():
+                te = tuple(m_e[j] + pe[j] for j in range(n_isp))
+                phi_isp_dicts[k_pos][te] = phi_isp_dicts[k_pos].get(te, sp.Rational(0)) + qv * pc
+            for pe, pc in psi0_terms[g_idx].items():
+              te = tuple(m_e[j] + pe[j] for j in range(n_isp))
+              phi0_d[te] = phi0_d.get(te, sp.Rational(0)) + qv * pc
+
+        def _dict_to_sp(d):
+          terms_sp = []
+          for ex, cq in d.items():
+            if cq == 0:
+              continue
+            facs = [sp.Rational(cq.p, cq.q)]
+            for j, pw in enumerate(ex):
+              if pw == 1:
+                facs.append(isp_vars[j])
+              elif pw > 1:
+                facs.append(isp_vars[j] ** pw)
+            terms_sp.append(facs[0] if len(facs) == 1 else sp.Mul(*facs, evaluate=False))
+          return sp.Integer(0) if not terms_sp else (terms_sp[0] if len(terms_sp) == 1 else sp.Add(*terms_sp, evaluate=False))
+
+        phi_isp = [_dict_to_sp(d) for d in phi_isp_dicts]
+        phi_0 = _dict_to_sp(phi0_d)
+        if verify and b_cut is not None:
+          id_res = sum(phi_isp[k] * db_cut[k] for k in range(n_isp)) + phi_0 * b_cut
+          if sp.expand(id_res) != 0:
+            raise RuntimeError("Maximal-cut ISP Baikov syzygy identity failed on B_cut.")
       all_syzygies.append((phi_isp, phi_0))
 
   return {
@@ -439,27 +514,49 @@ def solve_baikov_maximal_cut_isp_laporta(
 
   eqs = []
   all_integrals = set()
+
+  def _poly_terms_isp(expr):
+    if expr == 0:
+      return []
+    if n_isp == 0:
+      return [((), sp.Rational(expr))]
+    return [(tuple(int(e) for e in m), sp.Rational(c)) for m, c in sp.Poly(expr, *isp_vars).terms() if c != 0]
+
   for phi_isp, phi_0 in syz_res["syzygies"]:
-    div_phi = sp.expand(sum(sp.diff(phi_isp[k], isp_vars[k]) for k in range(n_isp)))
-    q_p, r_c = [], []
-    for k, zk in enumerate(isp_vars):
-      rem = sp.expand(phi_isp[k].subs(zk, 0))
-      quo = sp.Poly(sp.expand(phi_isp[k] - rem), *isp_vars).quo(sp.Poly(zk, *isp_vars)).as_expr() if isp_vars else sp.Integer(0)
-      q_p.append(sp.expand(quo))
-      r_c.append(rem)
+    base_terms: Dict[Tuple[int, ...], sp.Rational] = {}
+    for exp_t, c in _poly_terms_isp(phi_0):
+      base_terms[exp_t] = base_terms.get(exp_t, sp.Rational(0)) - gamma_val * c
+
+    q_terms: List[List[Tuple[Tuple[int, ...], sp.Rational]]] = [[] for _ in range(n_isp)]
+    r_terms: List[List[Tuple[Tuple[int, ...], sp.Rational]]] = [[] for _ in range(n_isp)]
+    for k in range(n_isp):
+      for exp_t, c in _poly_terms_isp(phi_isp[k]):
+        ek = exp_t[k]
+        if ek > 0:
+          e_dec = list(exp_t)
+          e_dec[k] = ek - 1
+          e_dec_t = tuple(e_dec)
+          base_terms[e_dec_t] = base_terms.get(e_dec_t, sp.Rational(0)) + ek * c
+          q_terms[k].append((e_dec_t, c))
+        else:
+          r_terms[k].append((exp_t, c))
 
     for sd in isp_seeds:
-      poly_part = sp.expand(div_phi - gamma_val * phi_0 - sum(sd[k] * q_p[k] for k in range(n_isp) if sd[k] != 0))
       eq: Dict[Tuple[int, ...], sp.Rational] = {}
-      if poly_part != 0:
-        for exp_t, c in sp.Poly(poly_part, *isp_vars).terms():
-          nu_t = tuple(sd[k] - exp_t[k] for k in range(n_isp))
-          eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+      for exp_t, c in base_terms.items():
+        if c != 0:
+          nu_t = tuple(sd[j] - exp_t[j] for j in range(n_isp))
+          eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + c
       for k in range(n_isp):
-        if sd[k] != 0 and r_c[k] != 0:
-          for exp_t, c in sp.Poly(sp.expand(-sd[k] * r_c[k]), *isp_vars).terms():
-            nu_t = tuple((sd[j] + 1 if j == k else sd[j] - exp_t[j]) for j in range(n_isp))
-            eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+        sdk = sd[k]
+        if sdk == 0:
+          continue
+        for exp_t, c in q_terms[k]:
+          nu_t = tuple(sd[j] - exp_t[j] for j in range(n_isp))
+          eq[nu_t] = eq.get(nu_t, sp.Rational(0)) - sdk * c
+        for exp_t, c in r_terms[k]:
+          nu_t = tuple((sd[j] + 1 if j == k else sd[j] - exp_t[j]) for j in range(n_isp))
+          eq[nu_t] = eq.get(nu_t, sp.Rational(0)) - sdk * c
       eq = {k: v for k, v in eq.items() if v != 0}
       if eq:
         eqs.append(eq)
