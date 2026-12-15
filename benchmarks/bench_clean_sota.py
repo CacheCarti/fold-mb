@@ -127,6 +127,7 @@ print("MS:" + string(dt)); quit;
   ]
   pw75 = (2, 2, 2, 2, 4, 1, 2, 2, 2, 1, 2)
   nbc75, p1_75, p2_75, dt75 = fold_mb_nbc_reduce(sp.Integer(1), d75, (c2, c3, c4, c5), init_m=pw75, backend="modp")
+  _, _, _, dt75_raw = fold_mb_nbc_reduce(sp.Integer(1), d75, (c2, c3, c4, c5), init_m=pw75, backend="modp", return_raw=True)
 
   # LinApart3
   dt_la75, la75_out, _, _ = run_cmd("cd /home/yoges/LinApart/form/benchmarks && /usr/local/bin/tform -w8 entry_14_075_cache.frm", timeout=120)
@@ -162,12 +163,13 @@ print("MS:" + string(dt)); quit;
 
   out["entry_14_075"] = {
       "fold_mb_sec": round(dt75, 4),
+      "fold_mb_raw_sec": round(dt75_raw, 4),
       "singular_pfd_lib_sec": dt_s75,
       "linapart3_sec": dt_la75_val,
       "terms": len(nbc75),
       "speedup_vs_linapart3": round(dt_la75_val / dt75, 1) if isinstance(dt_la75_val, (int, float)) else None,
   }
-  print(f"       -> fold-mb: {dt75:.4f}s | Singular: {dt_s75} | LinApart3: {dt_la75_val}s", flush=True)
+  print(f"       -> fold-mb: {dt75:.4f}s (raw: {dt75_raw:.4f}s) | Singular: {dt_s75} | LinApart3: {dt_la75_val}s", flush=True)
 
   # --- 1D: 29-Hyperplane LHC Sector ---
   print("  [1D] 29-Hyperplane LHC Sector (r=6, M=29, active=10)...", flush=True)
@@ -561,6 +563,15 @@ def main():
   print("  FOLD Master SOTA Benchmark: All 4 Native Mathematical Tiers", flush=True)
   print("  Hardware: GCP c2-standard-8 (Intel Xeon 3.10 GHz, 8 vCPUs, 32GB RAM)", flush=True)
   print("#" * 65, flush=True)
+
+  # Warmup Numba and FLINT JIT kernels
+  from fold_mb.nbc_pfd import fold_mb_nbc_reduce
+  from fold_mb.toric_tropical import tropical_lp_epsilon_eval
+  _c2, _c3, _c4 = sp.symbols("c2 c3 c4")
+  fold_mb_nbc_reduce(sp.Integer(1), [("D0", _c2), ("D1", _c3), ("D2", _c4)], (_c2, _c3, _c4), init_m=(1, 1, 1), backend="modp")
+  _k1, _p = sp.symbols("k1 p")
+  tropical_lp_epsilon_eval([(_k1, 1, 1), (_k1 + _p, 1, 1)], (_k1,), {_p**2: 3}, d0=4, order_eps=0, n_quad=16)
+  tropical_lp_epsilon_eval([(_k1, 1, 1), (_k1 + _p, 1, 1)], (_k1,), {_p**2: 5}, d0=4, order_eps=0, n_quad=16, signature="minkowski")
 
   results = {}
   results["tier1_linear_pfd"] = bench_tier1_linear_pfd()
