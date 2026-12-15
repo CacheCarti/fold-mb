@@ -536,7 +536,7 @@ def bench_tier4_tropical_lp():
 
   out["1loop_bubble_minkowski"] = {
       "tropical_fold_sec": round(dt_mink, 4),
-      "laurent": {str(k): (round(v.real, 6) + round(v.imag, 6) * 1j if isinstance(v, complex) else round(v, 6)) for k, v in r_mink["laurent"].items()},
+      "laurent": {str(k): (str(v) if isinstance(v, complex) else round(v, 6)) for k, v in r_mink["laurent"].items()},
       "cutkosky_imag_error": abs(r_mink["laurent"][0].imag - exact_im),
   }
 
@@ -570,7 +570,7 @@ def main():
 
   os.makedirs("benchmarks", exist_ok=True)
   with open("benchmarks/results_final_sota.json", "w") as f:
-    json.dump(results, f, indent=2)
+    json.dump(results, f, indent=2, default=str)
   print("\n" + "#" * 65, flush=True)
   print("  All 4 tiers completed! Saved to benchmarks/results_final_sota.json", flush=True)
   print("#" * 65 + "\n", flush=True)
