@@ -105,8 +105,32 @@ from .fold_bool import (
     gate_or,
     gate_xor,
 )
+from .linearizing_lift import (
+    kallen_landau_lift_pfd,
+    quadratic_galois_nbc_pfd,
+    quadratic_splitprime_galois_pfd,
+    tonelli_shanks_modp,
+)
+from .algebraic_matroid import (
+    AlgebraicMatroid,
+    algebraic_matroid_nbc_pfd,
+)
+from .baikov_blueprint_c import (
+    baikov_blueprint_c_syzygies,
+    baikov_maximal_cut_isp_syzygies,
+    cut_induced_minor_lattice,
+    solve_baikov_maximal_cut_isp_laporta,
+)
+from .toric_tropical import (
+    dual_cone_hilbert_series,
+    lee_pomeransky_tropical_folds,
+    newton_polytope_normal_fan,
+    simplicial_cone_torsion_cosets,
+    triangulate_normal_fan_exact,
+    tropical_lp_epsilon_eval,
+)
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = [
     "__version__",
@@ -192,6 +216,22 @@ __all__ = [
     "gate_or",
     "bitpacked_f2_solve",
     "bool_nullstellensatz_prove",
+    "quadratic_galois_nbc_pfd",
+    "quadratic_splitprime_galois_pfd",
+    "kallen_landau_lift_pfd",
+    "tonelli_shanks_modp",
+    "AlgebraicMatroid",
+    "algebraic_matroid_nbc_pfd",
+    "cut_induced_minor_lattice",
+    "baikov_blueprint_c_syzygies",
+    "baikov_maximal_cut_isp_syzygies",
+    "solve_baikov_maximal_cut_isp_laporta",
+    "newton_polytope_normal_fan",
+    "simplicial_cone_torsion_cosets",
+    "dual_cone_hilbert_series",
+    "lee_pomeransky_tropical_folds",
+    "triangulate_normal_fan_exact",
+    "tropical_lp_epsilon_eval",
 ]
 
 

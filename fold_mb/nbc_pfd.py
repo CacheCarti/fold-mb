@@ -500,7 +500,17 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
     if len(init_m) != M or any(p < 0 for p in init_m):
       raise ValueError(f"init_m must have length {M} with non-negative integers")
 
-  # --- PASS 1: Pure integer-tuple circuit peeling with Fraction/delta-monomial coeffs ---
+  # Handle rational normal scaling: H_orig_i = (1/L_i) * H_scaled_i
+  # => P / prod H_orig_i^{m_i} = (prod L_i^{m_i}) * P / prod H_scaled_i^{m_i}
+  has_scaling = any(sf != 1 for sf in arr.scale_factors)
+  if has_scaling:
+    num_scale = sp.Integer(1)
+    for sf, m_i in zip(arr.scale_factors, init_m):
+      if sf != 1 and m_i > 0:
+        num_scale *= sp.Integer(sf) ** m_i
+    num_poly = sp.expand(num_poly * num_scale)
+
+  # --- PASS 1: Level-by-level integer-tuple circuit peeling with Fraction/delta-monomial coeffs ---
   from fractions import Fraction
 
   delta_list = []
@@ -631,6 +641,21 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
 
   t_pass2 = time.perf_counter() - t_p2_start
   out = _canonicalize_nbc_output(arr, out)
+  if has_scaling:
+    lbl_to_idx = {lbl: idx for idx, lbl in enumerate(arr.labels)}
+    scaled_out = {}
+    for key, val in out.items():
+      if key not in ((), ((), ())):
+        lbls, pows = key
+        denom_scale = sp.Integer(1)
+        for lbl, pw in zip(lbls, pows):
+          sf = arr.scale_factors[lbl_to_idx[lbl]]
+          if sf != 1:
+            denom_scale *= sp.Integer(sf) ** int(pw)
+        scaled_out[key] = sp.cancel(val / denom_scale) if denom_scale != 1 else val
+      else:
+        scaled_out[key] = val
+    out = scaled_out
   t_total = time.perf_counter() - t_start
   return out, t_pass1, t_pass2, t_total
 

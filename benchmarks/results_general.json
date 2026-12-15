@@ -1,0 +1,67 @@
+{
+  "linear_pfd": {
+    "r=2,M=4": {
+      "fold_mb_sec": 0.0041,
+      "singular_sec": 0.0058,
+      "terms": 6
+    },
+    "r=4,M=6": {
+      "fold_mb_sec": 0.0075,
+      "singular_sec": 0.0056,
+      "terms": 12
+    },
+    "r=6,M=8": {
+      "fold_mb_sec": 0.0192,
+      "singular_sec": 0.0057,
+      "terms": 18
+    }
+  },
+  "0d_systems": {
+    "cyclic_3": {
+      "fold_solve_sec": 0.0146,
+      "singular_sec": 0.0058,
+      "roots": 6,
+      "max_res": "1.4e-15"
+    },
+    "katsura_4": {
+      "fold_solve_sec": 0.0093,
+      "singular_sec": 0.0052,
+      "roots": 4
+    }
+  },
+  "minor_ideals": {
+    "2x3_max_minors": {
+      "fold_det_sec": 0.0044,
+      "singular_sec": 0.0054,
+      "minors": 3,
+      "syzygies": 2
+    },
+    "3x4_max_minors": {
+      "fold_det_sec": 0.0168,
+      "singular_sec": 0.0058,
+      "minors": 4,
+      "syzygies": 3
+    }
+  },
+  "toric_models": {
+    "2x2_table": {
+      "fold_toric_sec": 0.0002,
+      "four_ti_two_sec": 0.012,
+      "nullity": 1,
+      "circuits": 1
+    },
+    "3x3_table": {
+      "fold_toric_sec": 0.0036,
+      "four_ti_two_sec": 0.0117,
+      "nullity": 4,
+      "circuits": 9
+    }
+  },
+  "hardware_verification": {
+    "2x2_mult_bit0": {
+      "fold_bool_sec": 0.0002,
+      "z3_sec": 0.0001,
+      "proven": true
+    }
+  }
+}

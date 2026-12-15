@@ -1411,6 +1411,241 @@ def test_phase4_fold_bool_hardware_verification():
   assert buggy_proof["proven"] is False
 
 
+def test_phase0_surgery_and_phase3a_galois_nbc_lift():
+  """Verify Phase 0 bug fixes (PRIMES_61, fractional normals, PF reducibility) & Phase 3A Galois-NBC lift."""
+  from fold_mb.arrangement import HyperplaneArrangement
+  from fold_mb.diff_eq import extract_sector_picard_fuchs
+  from fold_mb.finite_field import PRIMES_61
+  from fold_mb.linearizing_lift import quadratic_galois_nbc_pfd
+
+  # 1. Phase 0: PRIMES_61 strict primality
+  assert all(sp.isprime(p) for p in PRIMES_61)
+
+  # 2. Phase 0: Fractional hyperplane normal clearing (no silent int() truncation)
+  z1, z2 = sp.symbols("z1 z2")
+  forms_frac = [("F1", z1 / 2 + 1), ("F2", z2 / 3 - 1), ("F3", z1 / 2 + z2 / 3)]
+  arr_f = HyperplaneArrangement(forms_frac, (z1, z2))
+  assert arr_f.scale_factors == [2, 3, 6]
+  nbc_f, _, _, _ = fold_mb_nbc_reduce(z1 + 1, forms_frac, (z1, z2))
+  dmap_f = dict(forms_frac)
+  recon_f = sum(
+      v / sp.Mul(*(dmap_f[l] ** pw for l, pw in zip(lbls, pows))) if lbls else v
+      for (lbls, pows), v in nbc_f.items()
+  )
+  assert sp.simplify(recon_f - (z1 + 1) / (dmap_f["F1"] * dmap_f["F2"] * dmap_f["F3"])) == 0
+
+  # 3. Phase 0: Reducible order-2 Picard-Fuchs ODE classified as 'polylog', not 'elliptic'
+  x, eps = sp.symbols("x eps")
+  A_bub_red = sp.Matrix([[0, 1], [0, -1 / x - 1 / (x - 4)]])
+  pf_red = extract_sector_picard_fuchs(A_bub_red, x, eps)
+  assert pf_red["order"] == 2
+  assert pf_red["sector"] == "polylog"
+
+  # 4. Phase 3A: Kallen lambda (irrational sqrt(8)) + quadratic + linear denominator via Galois-NBC lift
+  s = sp.Symbol("s")
+  kallen = s**2 - 2 * (1 + 2) * s + (1 - 2) ** 2  # delta = 36 - 4 = 32 (irrational sqrt(32))
+  d_quad = s**2 + s + 1                            # delta = -3 (irrational sqrt(-3))
+  d_lin = s - 1
+  res_3a = quadratic_galois_nbc_pfd(
+      s**3 + 1, [kallen, d_quad, d_lin], s, init_m=(2, 1, 1), verify=True
+  )
+  assert res_3a["n_linear_forms"] == 5
+  for val in res_3a["terms"].values():
+    assert not any(str(sym).startswith("_alpha_") for sym in val.free_symbols)
+
+
+def test_phase2_blueprint_c_baikov_orbit_syzygies():
+  """Verify Phase 2 Blueprint C rank-orbit & vanishing-minor poset Baikov syzygies."""
+  from fold_mb.baikov_blueprint_c import baikov_blueprint_c_syzygies, cut_induced_minor_lattice
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products
+
+  # 1. 2-loop 3-mass on-shell sunrise: compare Blueprint C minimal generators vs full D_max=2 ansatz
+  z1, z2, z3, z4, z5, s, m1, m2, m3 = sp.symbols("z1 z2 z3 z4 z5 s m1 m2 m3")
+  l1_sq = z1 + m1
+  l2_sq = z2 + m2
+  l1_l2 = sp.Rational(1, 2) * (z3 + m3 - l1_sq - l2_sq - s - 2 * z4 - 2 * z5)
+  g_sun = gram_matrix_from_scalar_products(
+      2, 1, (z1, z2, z3, z4, z5),
+      {(0, 0): l1_sq, (0, 1): l1_l2, (0, 2): z4, (1, 1): l2_sq, (1, 2): z5, (2, 2): s},
+  )
+  psub = {s: 11, m1: 2, m2: 3, m3: 5}
+  bc_sun = baikov_blueprint_c_syzygies(
+      g_sun, (z1, z2, z3, z4, z5), 2, (0, 1, 2), max_deg=2, param_subs=psub, verify=True
+  )
+  # At deg=0: 0; at deg=1: 1 generator; at deg=2: 27 minimal generators (6 lower-deg multiples filtered out!)
+  assert bc_sun["syzygies_by_degree"][1] == 1
+  assert bc_sun["n_syzygies"] < 33  # filtered out redundant lower-degree multiples!
+  assert bc_sun["n_syzygies"] >= 20
+
+  # 2. 2-loop massless planar double box (n=9 Baikov vars, 7-propagator cut)
+  z6, z7, z8, z9, t = sp.symbols("z6 z7 z8 z9 t")
+  g_dbox = gram_matrix_from_scalar_products(
+      2, 3, (z1, z2, z3, z4, z5, z6, z7, z8, z9),
+      {
+          (0, 0): z1, (0, 1): (z1 + z4 - z7) / 2, (0, 2): (z2 - z1) / 2,
+          (0, 3): (z3 - z2 - s) / 2, (0, 4): (z8 - z3 + s) / 2,
+          (1, 1): z4, (1, 2): (z9 - z4) / 2, (1, 3): (z5 - z9 - s) / 2, (1, 4): (z6 - z5 + s) / 2,
+          (2, 2): 0, (2, 3): s / 2, (2, 4): -(s + t) / 2,
+          (3, 3): 0, (3, 4): t / 2, (4, 4): 0,
+      },
+  )
+  poset = cut_induced_minor_lattice(g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), (0, 1, 2, 3, 4, 5, 6), {s: 11, t: -3})
+  assert poset["vanishing_minors"]  # massless external/cut diagonal minors vanish!
+
+  # Mode B (True Spanning-Cut: z_e | phi_e individually)
+  bc_dbox = baikov_blueprint_c_syzygies(
+      g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      max_deg=2, param_subs={s: 11, t: -3}, verify=True,
+  )
+  assert 1 <= bc_dbox["n_syzygies"] <= 32
+
+  # Mode A (Maximal-Cut-Only nu_e=1 in n_ISP=2 variables): exact 2 masters & reductions in ~0.3s!
+  from fold_mb.baikov_blueprint_c import solve_baikov_maximal_cut_isp_laporta
+  mc_dbox = solve_baikov_maximal_cut_isp_laporta(
+      g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      {s: 11, t: -3}, d_val=sp.Rational(17, 4), max_deg=2,
+  )
+  base_dbox = (1, 1, 1, 1, 1, 1, 1, 0, 0)
+  assert mc_dbox["masters"] == [(1, 1, 1, 1, 1, 1, 1, -1, 0), base_dbox]
+  assert mc_dbox["reductions"][(1, 1, 1, 1, 1, 1, 1, -2, 0)] == {
+      (1, 1, 1, 1, 1, 1, 1, -1, 0): sp.Rational(-57, 10),
+      base_dbox: sp.Rational(-33, 10),
+  }
+
+
+
+def test_phase1_toric_tropical_lee_pomeransky_and_torsion_cones():
+  """Verify Phase 1 Toric/Tropical FOLD: Newton polytope fan, Torsion cosets, and Hilbert series."""
+  from fold_mb.toric_tropical import (
+      dual_cone_hilbert_series,
+      lee_pomeransky_tropical_folds,
+      simplicial_cone_torsion_cosets,
+  )
+
+  # 1. Non-unimodular 2D cone spanned by (1, 0) and (1, 3) -> index g = 3
+  t1, t2 = sp.symbols("t1 t2")
+  tor = simplicial_cone_torsion_cosets([(1, 0), (1, 3)])
+  assert tor["index_g"] == 3
+  assert tor["unimodular"] is False
+  assert tor["cosets"] == [(0, 0), (1, 1), (1, 2)]
+
+  hs = dual_cone_hilbert_series([(1, 0), (1, 3)], (t1, t2))
+  expected_hs = (1 + t1 * t2 + t1 * t2**2) / ((1 - t1) * (1 - t1 * t2**3))
+  assert sp.simplify(hs - expected_hs) == 0
+
+  # 2. Lee-Pomeransky Newton polytope & normal fan on 1-loop bubble and 2-loop sunset
+  k1, k2, p, Q2, m1, m2, m3 = sp.symbols("k1 k2 p Q2 m1 m2 m3")
+  lp_bub = lee_pomeransky_tropical_folds(
+      [(k1, m1, 1), (k1 + p, m2, 1)], (k1,), kin_subs={p**2: Q2}
+  )
+  assert lp_bub["n_vertices"] >= 3
+  assert lp_bub["n_facet_normals"] >= 3
+
+  lp_sun = lee_pomeransky_tropical_folds(
+      [(k1, m1, 1), (k2, m2, 1), (k1 + k2 + p, m3, 1)], (k1, k2), kin_subs={p**2: Q2}
+  )
+  assert lp_sun["n_vertices"] >= 4
+  assert lp_sun["n_facet_normals"] >= 4
+
+  # 3. Tropical Lee-Pomeransky epsilon-expander (Kaneko-Ueda / feyntrop): tadpole, bubble, sunset
+  import math
+  from scipy import integrate
+  from fold_mb.toric_tropical import tropical_lp_epsilon_eval
+
+  # 3a. 1-loop tadpole (E=1, K_0=1 quadratic UV divergence at d=4-2*eps, m^2=2)
+  r_tad = tropical_lp_epsilon_eval([(k1, 2, 1)], (k1,), {}, d0=4, order_eps=0, n_quad=12)
+  assert abs(r_tad["laurent"][-1] - (-2.0)) < 1e-12
+  assert abs(r_tad["laurent"][0] - 2.0 * (float(sp.EulerGamma) - 1.0 + math.log(2.0))) < 1e-11
+
+  # 3b. 1-loop bubble (E=2, Q2=3, m^2=1, d=4-2*eps)
+  r_bub = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 3}, d0=4, order_eps=0, n_quad=16)
+  exact_bub_c0 = -float(sp.EulerGamma) - integrate.quad(lambda x: math.log(x * (1 - x) * 3.0 + 1.0), 0.0, 1.0)[0]
+  assert abs(r_bub["laurent"][-1] - 1.0) < 1e-12
+  assert abs(r_bub["laurent"][0] - exact_bub_c0) < 1e-11
+
+  # 3c. 2-loop 3-mass sunset (E=3, m1=1, m2=2, m3=3, Q2=1, d=4-2*eps) -> 12 cones in R^3
+  r_sun = tropical_lp_epsilon_eval([(k1, 1, 1), (k2, 2, 1), (k1 + k2 + p, 3, 1)], (k1, k2), {p**2: 1}, d0=4, order_eps=0, n_quad=10)
+  assert r_sun["n_cones"] == 12
+  assert abs(r_sun["laurent"][-2] - (-3.0)) < 1e-11
+
+
+
+def test_phase3a_splitprime_tonelli_and_landau_lift():
+  """Verify Phase 3A 61-bit split-prime Tonelli-Shanks Galois PFD & Landau rationalizing lift."""
+  from fold_mb.finite_field import PRIMES_61
+  from fold_mb.linearizing_lift import (
+      kallen_landau_lift_pfd,
+      quadratic_splitprime_galois_pfd,
+      tonelli_shanks_modp,
+  )
+
+  # 1. Tonelli-Shanks verification
+  p0 = PRIMES_61[0]
+  for val in (2, 3, 5, 7, 11, 32):
+    if pow(val, (p0 - 1) // 2, p0) == 1:
+      r = tonelli_shanks_modp(val, p0)
+      assert (r * r) % p0 == val % p0
+
+  # 2. Fast split-prime Galois-NBC PFD on non-monic quadratics & higher powers
+  s = sp.Symbol("s")
+  d1 = 3 * s**2 + 5 * s + 7
+  d2 = s**2 - 6 * s + 1
+  d3 = 2 * s - 3
+  num = s**7 + 4 * s**3 - 9 * s + 2
+  res = quadratic_splitprime_galois_pfd(num, [d1, d2, d3], s, init_m=(2, 2, 1), verify=True)
+  assert res["backend"] == "splitprime_galois_fp"
+  # Independent ground-truth evaluation at random rational probe points
+  orig_expr = num / (d1**2 * d2**2 * d3)
+  recon_expr = sum(
+      val if not k else val / sp.Mul(*([d1, d2, d3][i] ** pw for i, pw in k))
+      for k, val in res["terms"].items()
+  )
+  for probe_s in (sp.Rational(13, 7), sp.Rational(-11, 3), sp.Rational(29, 5)):
+    assert sp.Rational(recon_expr.subs(s, probe_s)) == sp.Rational(orig_expr.subs(s, probe_s))
+
+  # 3. Symbolic-mass Kallen Landau rationalizing lift: s = m1^2 + m2^2 + m1*m2*(w + 1/w)
+  m1, m2 = sp.symbols("m1 m2")
+  kallen_sym = s**2 - 2 * (m1**2 + m2**2) * s + (m1**2 - m2**2) ** 2
+  res_landau = kallen_landau_lift_pfd(s + m1**2, [kallen_sym, s - m1**2], s, m1, m2, init_m=(1, 1), verify=True)
+  w = res_landau["landau_var"]
+  # Verify Kallen linearized cleanly in w and reconstruction matches original expression at random (w, m1, m2)
+  recon_w = sum(
+      val if not k else val / sp.Mul(*(res_landau["w_denoms"][i] ** pw for i, pw in k))
+      for k, val in res_landau["w_terms"].items()
+  )
+  orig_w = ((s + m1**2) / (kallen_sym * (s - m1**2))).subs(s, res_landau["s_substitution"])
+  for sub_pt in ({w: sp.Rational(3, 2), m1: sp.Rational(2, 1), m2: sp.Rational(5, 1)},):
+    assert sp.Rational(recon_w.subs(sub_pt)) == sp.Rational(orig_w.subs(sub_pt))
+
+
+def test_phase3b_algebraic_matroid_nbc_pfd():
+  """Verify Phase 3B Algebraic Matroid NBC PFD: Jacobian rank circuits, Case 1 Nullstellensatz, & Case 2 central circuit."""
+  from fold_mb.algebraic_matroid import AlgebraicMatroid, algebraic_matroid_nbc_pfd
+
+  x, y = sp.symbols("x y")
+
+  # 1. Case 1 (Disjoint circuit) + extra independent denominator
+  # D0, D1, D2 have V(D0, D1, D2) = empty; D3 = x + y^2 is algebraically dependent on any pair
+  D0, D1, D2 = x**2 - y - 1, x * y - 2, y**2 + x - 3
+  mat = AlgebraicMatroid([D0, D1, D2], (x, y))
+  assert mat.find_circuit_mask(0b111) == (0, 1, 2)
+  assert mat.find_circuit_mask(0b011) is None  # {D0, D1} algebraically independent!
+
+  terms1, dlist1, st1 = algebraic_matroid_nbc_pfd(x + y, [D0, D1, D2], (x, y), init_m=(2, 1, 1), verify=True)
+  assert st1["case1_nullstellensatz"] >= 1
+  assert len(dlist1) == 3  # zero spurious denominators!
+
+  # 2. Case 2 (Intersecting nonlinear central circuit: V(C) != empty, c_0 = 0!)
+  # D0 = x^2 + y^2 - 1, D1 = x - y, D2 = x^2 + y^2 + x - y - 1 (= D0 + D1 -> D0 + D1 - D2 == 0, all intersect at (1/sqrt(2), 1/sqrt(2)))
+  C0 = x**2 + y**2 - 1
+  C1 = x - y
+  C2 = C0 * C1 + C0 + C1  # Nonlinear central relation: C0*C1 + C0 + C1 - C2 = 0 (c_0 = 0!)
+  terms2, dlist2, st2 = algebraic_matroid_nbc_pfd(1, [C0, C1, C2], (x, y), init_m=(1, 1, 1), verify=True)
+  assert st2["case2_central_circuit"] >= 1
+  assert st2["resultant_fallback"] == 0
+  assert len(dlist2) == 3  # zero spurious denominators!
+
+
 
 
 

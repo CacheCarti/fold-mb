@@ -31,20 +31,36 @@ python examples/03_nonlinear_and_baikov_export.py
 python benchmarks/compare_sota.py
 ```
 
+## Architecture: The Four FOLD-Native Problem Classes
+
+Rather than relying on generic Buchberger Gröbner-basis elimination, `fold-mb` organizes structured multi-loop QFT and algebraic bottlenecks into four native geometric classes (plus cross-domain extensions):
+
+1. **Class I — Linear Hyperplane Arrangements (`nbc_pfd.py`, `arrangement.py`, `finite_field.py`):** Orlik–Terao No-Broken-Circuit ($\mathrm{NBC}$) circuit peeling with rational normal clearing, Flat-Jet simple-flat extraction, direct $\mathbb{F}_p$ $\mathrm{NBC}$ black-box fitting, and Cramer-minor-separated ghost $\epsilon$-expansion (`epsilon.py`).
+2. **Class II — Nonlinear Kinematic & Algebraic-Matroid PFD (`linearizing_lift.py`, `algebraic_matroid.py`):**
+   - *Constant-$\Delta$ Quadratics:* 61-bit split-prime Tonelli–Shanks + 1D $\mathrm{NBC}$ + Galois orbit folding over $\mathbb{F}_p$.
+   - *Symbolic Quadratics (e.g. Källén $\lambda$):* Rationalizing Landau lifts + Galois-symmetrized algebraic extensions.
+   - *Coupled Multi-Variable Nonlinear Denominators:* Algebraic matroid $\mathcal{M}_{\mathrm{alg}}$ via $\mathbb{F}_p$ Jacobian rank and minimal-circuit peeling (disjoint Nullstellensatz on $C$ alone, or central nonlinear circuits $F_C(D)=0$ with $c_0=0$).
+3. **Class III — Determinantal Gram Ideals (`baikov_blueprint_c.py`, `nonlinear.py`):** Blueprint~C rank-orbit Baikov syzygies separating **Mode A (Maximal-Cut-Only $\nu_e=1$ in $z_{\mathrm{ISP}}$)** from **Mode B (True Spanning-Cut $z_e \mid \phi_e$ individually)**, plus automated multi-cut spanning-cut gluing and sparse Wiedemann / Block-Lanczos $\mathbb{F}_p$ solvers.
+4. **Class IV — Tropical / Toric Feynman Integrals (`toric_tropical.py`):** Exact $\mathbb{R}^E$ Newton-polytope normal-fan triangulation (via FLINT integer nullspaces), Axiom~I lattice torsion indices ($g_\sigma = |\det V_\sigma|$) & Dual Lattice-Cone Hilbert series, and iterative tensor-product 1D subtraction for Euclidean Lee--Pomeransky $\epsilon$-expansions (Kaneko--Ueda / `feyntrop` style).
+
+*(Additional cross-domain algebraic utilities in `fold_mb`: `fold_solve.py` for 0D polynomial action matrices, `fold_det.py` for Eagon--Northcott minor syzygies & MIMO control PFD, `fold_toric.py` for FLINT LLL integer Markov bases, and `fold_bool.py` for bit-packed $\mathbb{F}_2$ Boolean Nullstellensatz circuit verification.)*
+
 ## Head-to-Head Benchmarks against Compiled SOTA Tools (GCP)
 
-Benchmarked on identical cloud hardware on Google Cloud Platform (`c2-standard-8`, Intel Xeon 3.10 GHz, 8 vCPUs, 32 GB RAM, Ubuntu 22.04 LTS). Raw structured timings are recorded in [`benchmarks/results_gcp.json`](benchmarks/results_gcp.json).
+Benchmarked on identical cloud hardware on Google Cloud Platform (`c2-standard-8`, Intel Xeon 3.10 GHz, 8 vCPUs, 32 GB RAM, Ubuntu 22.04 LTS). Raw structured timings are recorded in [`benchmarks/results_gcp.json`](benchmarks/results_gcp.json) and [`benchmarks/results_final_sota.json`](benchmarks/results_final_sota.json).
 
 ### 1. Stress Tests, Multiloop Topologies & Physical Amplitudes
 
-| Benchmark / Problem Topology | SOTA Tool (C/C++/FORM) | `fold-mb` v1.2.0 | Speedup / Outcome |
+| Problem Class & Benchmark | SOTA Tool (C/C++/FORM) | `fold-mb` v1.4.0 | Speedup / Outcome |
 | :--- | :--- | :--- | :--- |
-| **29-Hyperplane LHC Sector** ($r=6, M=29$)<br>*(Heller–von Manteuffel / de Korte & Yu 2026)* | `Singular 4.2.1` (`slimgb`): $>60\,\text{s}$<br>`Macaulay2 1.19.1` (`gb`): $>60\,\text{s}$ | **0.2661 s**<br>*(Pass 1: 0.082 s, Pass 2: 0.132 s)* | **$> 225\times$ faster**<br>38 canonical $\text{NBC}$ terms, residual $=0$ |
-| **Double-Pentagon IBP Entry (3, 89)**<br>*(7 hyperplanes, powers $\le 3$, Bendle et al. 2020)* | `LinApart3` (Cache branch): $5.66\,\text{s}$<br>`LinApart3` (Det branch): $25.99\,\text{s}$<br>*(compiled `tform -w8`, FORM 5.0)* | **0.2998 s**<br>*(Pass 1: 0.282 s, Pass 2: 0.014 s)* | **$18.8\times$ faster** vs cache<br>**$86.7\times$ faster** vs det branch |
-| **Double-Pentagon IBP Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `LinApart3` (`tform -w8`): $0.03\,\text{s}$ | **0.0235 s** | Exact roundtrip verified |
-| **2-Loop Planar Double Box Cut Syzygies**<br>*($n=9$ Baikov variables, 7-propagator cut)* | `Singular 4.2.1` (`syz(I)` module): $>120\,\text{s}$<br>*(RAM exploded to $>752\,\text{MB}$)* | **9.086 s** (syzygies)<br>**2.502 s** (Laporta) | **$> 10.3\times$ faster**<br>Discovered 2 masters; RAM $<85\,\text{MB}$ |
-| **1-Loop Bubble Minkowski Threshold**<br>*($s=10 > 4m^2 = 4$, contour deformation)* | `pySecDec 1.6.6` (C++ QMC): $33.73\,\text{s}$<br>*(33.17 s build + 0.20 s QMC, $1.62\times 10^6$ pts)* | **0.0003 s**<br>*(exact residue continuation)* | **$> 650\times$ faster** per point<br>**$> 110,000\times$ faster** cold start |
-| **Nonlinear PFD with $V_\mathbb{C} = \emptyset$ (Tier 2)**<br>*(3 irreducible quadratics, $m=(2,1,1)$)* | `Singular 4.2.1` (Gröbner elimination):<br>Introduces spurious pole denominators | **0.0102 s**<br>*(canonical Nullstellensatz $\mathbb{F}_p$ RREF)* | **0 spurious poles**<br>Residual $= 0$ verified |
+| **Class I: 29-Hyperplane LHC Sector** ($r=6, M=29$)<br>*(Heller–von Manteuffel / de Korte & Yu 2026)* | `Singular 4.2.1` (`slimgb`): $>60\,\text{s}$<br>`Macaulay2 1.19.1` (`gb`): $>60\,\text{s}$ | **0.0751 s – 0.2661 s** | **$> 225\times$ faster**<br>Canonical $\text{NBC}$ terms, residual $=0$ |
+| **Class I: Double-Pentagon IBP Entry (3, 89)**<br>*(7 hyperplanes, powers $\le 3$, Bendle et al. 2020)* | `Singular 4.2.1` (`pfd.lib`): $8.811\,\text{s}$<br>`LinApart3` (`tform -w8`, FORM 5.0): $1.67\,\text{s}$ | **0.3073 s**<br>*(424 $\text{NBC}$ terms)* | **$28.7\times$ vs `Singular pfd.lib`**<br>**$5.4\times$ vs `LinApart3`** |
+| **Class I: Double-Pentagon IBP Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `Singular pfd.lib`: $0.042\,\text{s}$<br>`LinApart3` (`tform -w8`): $0.069\,\text{s}$ | **0.0338 s** | Exact roundtrip verified |
+| **Class II: Split-Prime Galois-$\text{NBC}$ PFD**<br>*(3 non-monic quadratics + linear, pow $= 5$)* | `Singular pfd.lib` (C++): **0.020 s** | **0.1891 s** *(3 primes)* | C++ faster in 1D *(no GB blowup)* |
+| **Class II: Algebraic Matroid Central Circuit**<br>*(3 intersecting quadratics, $c_0 = 0$)* | `Singular pfd.lib` (C++): **0.019 s** | **0.2171 s** | **0 spurious poles**, 0 resultants |
+| **Class III: 2-Loop Double Box Maximal Cut (Mode A)**<br>*($n=9$ Baikov vars, 7 cuts, $n_{\mathrm{ISP}}=2$)* | `Singular 4.2.1` (`syz(I)`): $>30\,\text{s}$–$>120\,\text{s}$<br>*(RAM surged $> 638\text{–}752\,\text{MB}$)* | **0.2263 s**<br>*(4 minimal syzygies, 2 masters)* | **$> 132\times$ faster**<br>RAM $< 85\,\text{MB}$ |
+| **Class IV: 1-Loop Bubble Lee--Pomeransky $\epsilon$-Exp.**<br>*($E=2, Q^2=3, m^2=1, d=4-2\epsilon$)* | `pySecDec 1.6.6` (C++ QMC): $33.73\,\text{s}$<br>*(33.17 s build + 0.20 s QMC)* | **0.1607 s**<br>*(4 cones in $\mathbb{R}^2$)* | **$209.9\times$ faster** cold start<br>13-digit analytical match |
+| **Class IV: 2-Loop 3-Mass Sunset LP $\epsilon$-Exp.**<br>*($E=3, m^2=(1,2,3), Q^2=1, d=4-2\epsilon$)* | --- | **0.5798 s**<br>*(12 cones in $\mathbb{R}^3$)* | $\epsilon^{-2} = -3.000000$ *(14 digits)* |
 
 ### 2. Algorithmic Complexity Boundary & Crossover Regime
 

@@ -1,0 +1,35 @@
+{
+  "domain1_physics": {
+    "problem": "29-Hyperplane LHC Sector (r=6, M=29)",
+    "fold_mb_sec": 0.0758,
+    "singular_sec": 0.0,
+    "terms": 34
+  },
+  "domain2_robotics_vision": {
+    "problem": "3D Coupled Quadratic System (8 roots)",
+    "fold_solve_sec": 0.0162,
+    "singular_sec": 0.0,
+    "sympy_sec": 0.0018,
+    "roots_found": 8
+  },
+  "domain3_minor_ideals": {
+    "problem": "3x4 Rectangular Matrix 2-Minors",
+    "n_minors": 18,
+    "n_syzygies": 36,
+    "fold_det_sec": 0.0495,
+    "singular_sec": 0.0
+  },
+  "domain4_toric_binomials": {
+    "problem": "3x3 Contingency Table Markov Basis (6x9 matrix)",
+    "fold_toric_basis_sec": 0.0006,
+    "fold_toric_circuits_sec": 0.0031,
+    "four_ti_two_sec": 0.0121,
+    "circuits_count": 9
+  },
+  "domain5_hardware_verification": {
+    "problem": "2x2 Multiplier Formal Equivalence Miter",
+    "fold_bool_sec": 0.0001,
+    "z3_sec": 0.0001,
+    "proven": true
+  }
+}

@@ -18,9 +18,10 @@ PRIMES_61 = (
     2305843009213693723,
     2305843009213693693,
     2305843009213693669,
-    2305843009213693657,
+    2305843009213693613,
     2305843009213693549,
 )
+assert all(sp.isprime(p) for p in PRIMES_61), "PRIMES_61 must contain strictly prime moduli"
 
 
 def crt_pair(r1, m1, r2, m2):

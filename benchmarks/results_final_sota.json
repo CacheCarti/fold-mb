@@ -1,0 +1,75 @@
+{
+  "tier1_linear_pfd": {
+    "entry_17_027": {
+      "fold_mb_sec": 0.0338,
+      "singular_pfd_lib_sec": 0.042,
+      "linapart3_sec": 0.0693,
+      "terms": 1
+    },
+    "entry_03_089": {
+      "fold_mb_sec": 0.3073,
+      "singular_pfd_lib_sec": 8.811,
+      "linapart3_sec": 1.67,
+      "terms": 424,
+      "speedup_vs_singular": 28.7,
+      "speedup_vs_linapart3": 5.4
+    },
+    "lhc_29_planes": {
+      "fold_mb_sec": 0.0751,
+      "singular_slimgb_sec": 0.01,
+      "terms": 34
+    }
+  },
+  "tier2_nonlinear_pfd": {
+    "phase3a_splitprime_galois": {
+      "fold_mb_sec": 0.1891,
+      "singular_pfd_lib_sec": 0.02,
+      "primes_used": 3,
+      "terms": 5
+    },
+    "phase3b_algebraic_matroid": {
+      "fold_mb_sec": 0.2171,
+      "singular_pfd_lib_sec": 0.019,
+      "case2_peels": 1,
+      "resultant_fallbacks": 0,
+      "spurious_denoms": 0
+    }
+  },
+  "tier3_baikov_syzygies": {
+    "double_box_mode_a": {
+      "fold_mb_sec": 0.2263,
+      "fold_mb_t_syz": 0.1978,
+      "minimal_syzygies": 4,
+      "masters": [
+        "(1, 1, 1, 1, 1, 1, 1, -1, 0)",
+        "(1, 1, 1, 1, 1, 1, 1, 0, 0)"
+      ],
+      "singular_syz_sec": ">30s (timeout)"
+    },
+    "sunrise_mode_b": {
+      "fold_mb_sec": 2.2222,
+      "minimal_syzygies": 29,
+      "singular_syz_sec": 0.002
+    }
+  },
+  "tier4_tropical_lp": {
+    "1loop_bubble": {
+      "tropical_fold_sec": 0.1607,
+      "pysecdec_sec": 33.73,
+      "laurent": {
+        "0": -0.970541,
+        "-1": 1.0
+      },
+      "speedup_vs_pysecdec_cold": 209.9
+    },
+    "2loop_sunset": {
+      "tropical_fold_sec": 0.5798,
+      "n_cones": 12,
+      "laurent": {
+        "-1": -1.104575,
+        "0": -6.438313,
+        "-2": -3.0
+      }
+    }
+  }
+}

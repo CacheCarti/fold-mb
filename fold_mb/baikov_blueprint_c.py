@@ -1,0 +1,537 @@
+"""FOLD Phase 2: Blueprint C Determinantal Rank-Orbit Baikov Cut Syzygies.
+
+Replaces fixed-degree dense D_max RREF ansatzes with FOLD-native Blueprint C
+combinatorial orbit stratification on the symmetric Gram matrix G(z):
+  1. Cut-Induced Vanishing-Minor Poset: tracks rank drops and factorizations of
+     principal/bordered minors of G(z) restricted to z_e = 0 (e in S_cut).
+  2. Incremental Koszul-Free Orbit Lifting: solves degree-by-degree (d = 0, 1, ...)
+     with lower-degree multiples z_k * phi^{(d-1)} projected out over 61-bit F_p
+     (flint.nmod_mat.rref) + CRT/Wang lifting, yielding a minimal generating set.
+"""
+
+import time
+from itertools import combinations, combinations_with_replacement
+from math import prod
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import sympy as sp
+
+from .finite_field import (
+    HAS_FLINT_MODP,
+    PRIMES_61,
+    crt_pair,
+    rref_nullspace_modp_flint,
+    wang_rational_reconstruct,
+)
+from .nonlinear import baikov_tangent_vectors
+
+
+def cut_induced_minor_lattice(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    cut_indices: Sequence[int],
+    param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
+    max_minor_size: int = 2,
+) -> Dict[str, object]:
+  """Analyze the GL_K rank-orbit and vanishing-minor poset of G(z) on z_e = 0."""
+  k_dim = g_mat.rows
+  sub = dict(param_subs or {})
+  for e in cut_indices:
+    sub[z_vars[e]] = sp.Integer(0)
+
+  g_cut = sp.Matrix(k_dim, k_dim, lambda i, j: sp.expand(g_mat[i, j].subs(sub)))
+  vanishing_minors: List[Tuple[Tuple[int, ...], Tuple[int, ...]]] = []
+  factored_minors: Dict[Tuple[Tuple[int, ...], Tuple[int, ...]], sp.Expr] = {}
+
+  for sz in range(1, min(max_minor_size, k_dim) + 1):
+    for r_tup in combinations(range(k_dim), sz):
+      for c_tup in combinations(range(k_dim), sz):
+        if c_tup < r_tup:
+          continue
+        det_m = sp.expand(g_cut[list(r_tup), list(c_tup)].det())
+        if det_m == 0:
+          vanishing_minors.append((r_tup, c_tup))
+        else:
+          factored_minors[(r_tup, c_tup)] = det_m
+
+  return {
+      "g_cut": g_cut,
+      "vanishing_minors": vanishing_minors,
+      "nonzero_minors": factored_minors,
+  }
+
+
+def _lift_nullspace_crt(eq_rows_q, n_cols):
+  """Canonical F_p RREF nullspace + CRT/Wang lifting over Q."""
+  def _rows_modp(p):
+    return [
+        [(int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p for qv in row]
+        for row in eq_rows_q
+    ]
+
+  p0 = PRIMES_61[0]
+  piv0, free0, bas0 = rref_nullspace_modp_flint(_rows_modp(p0), n_cols, p0)
+  if not bas0:
+    return [], []
+
+  crt_bas = [list(vec) for vec in bas0]
+  crt_mod = p0
+  p_idx = 1
+  p_ver = PRIMES_61[p_idx]
+  p_idx += 1
+  piv_v, free_v, bas_v = rref_nullspace_modp_flint(_rows_modp(p_ver), n_cols, p_ver)
+
+  while True:
+    all_ok = (piv_v == piv0 and free_v == free0)
+    cands = []
+    if all_ok:
+      for b_i in range(len(bas0)):
+        row_q = []
+        for c_j in range(n_cols):
+          rec = wang_rational_reconstruct(crt_bas[b_i][c_j], crt_mod)
+          if rec is None:
+            all_ok = False
+            break
+          rn, rd = rec
+          if rd % p_ver == 0 or (rn * pow(rd % p_ver, p_ver - 2, p_ver)) % p_ver != bas_v[b_i][c_j]:
+            all_ok = False
+            break
+          row_q.append(sp.Rational(rn, rd))
+        if not all_ok:
+          break
+        cands.append(row_q)
+    if all_ok:
+      return cands, bas0
+    if p_idx >= len(PRIMES_61):
+      raise RuntimeError("Exhausted 61-bit primes in Blueprint C Baikov lifting.")
+    for b_i in range(len(bas0)):
+      for c_j in range(n_cols):
+        crt_bas[b_i][c_j], _ = crt_pair(crt_bas[b_i][c_j], crt_mod, bas_v[b_i][c_j], p_ver)
+    crt_mod *= p_ver
+    p_ver = PRIMES_61[p_idx]
+    p_idx += 1
+    piv_v, free_v, bas_v = rref_nullspace_modp_flint(_rows_modp(p_ver), n_cols, p_ver)
+
+
+def _filter_minimal_generators_fp(null_q, bas0, redundant_rows_modp, n_cols, p0):
+  """Filter out lower-degree polynomial multiples z_a * phi^{(d-1)} over F_{p0}."""
+  if not redundant_rows_modp or not HAS_FLINT_MODP:
+    return null_q
+  from flint import nmod_mat
+
+  cur_span = list(redundant_rows_modp)
+  m_base = nmod_mat(len(cur_span), n_cols, [x for r in cur_span for x in r], p0)
+  _, rk_cur = m_base.rref()
+  minimal_q = []
+  for vec_q, vec_mod in zip(null_q, bas0):
+    m_test = nmod_mat(len(cur_span) + 1, n_cols, [x for r in cur_span + [vec_mod] for x in r], p0)
+    _, rk_new = m_test.rref()
+    if rk_new > rk_cur:
+      minimal_q.append(vec_q)
+      cur_span.append(vec_mod)
+      rk_cur = rk_new
+  return minimal_q
+
+
+def baikov_blueprint_c_syzygies(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    cut_indices: Sequence[int],
+    max_deg: int = 1,
+    param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
+    verify: bool = True,
+) -> Dict[str, object]:
+  """Generate minimal-degree cut-compatible Baikov syzygies via Blueprint C orbit stratification."""
+  t0 = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  cut_list = tuple(sorted(cut_indices))
+  sub = param_subs or {}
+
+  minor_poset = cut_induced_minor_lattice(g_mat, z_vars, cut_list, param_subs=sub, max_minor_size=2)
+  gens = baikov_tangent_vectors(g_mat, z_vars, n_loops, verify=False)
+  n_gens = len(gens)
+
+  psi_sub = [[sp.expand(psi_vec[a].subs(sub)) for a in range(n_z)] for _, psi_vec, _ in gens]
+  psi0_sub = [sp.expand(psi_0.subs(sub)) for _, _, psi_0 in gens]
+  psi_cut = {}
+  for g_idx in range(n_gens):
+    for e in cut_list:
+      val = sp.expand(psi_sub[g_idx][e].subs(z_vars[e], 0))
+      if val != 0:
+        psi_cut[(g_idx, e)] = val
+
+  def _monoms_deg(d: int) -> List[sp.Expr]:
+    if d == 0:
+      return [sp.Integer(1)]
+    return [prod(c) for c in combinations_with_replacement(z_vars, d)]
+
+  all_syzygies: List[Tuple[List[sp.Expr], sp.Expr]] = []
+  syz_coeffs_by_deg: Dict[int, List[Tuple[int, List[sp.Rational]]]] = {}
+  monoms_up_to: List[sp.Expr] = []
+  monom_to_idx: Dict[sp.Expr, int] = {}
+
+  b_det = sp.expand(g_mat.subs(sub).det()) if (verify and n_z <= 5) else None
+  db_dz = [sp.diff(b_det, z) for z in z_vars] if b_det is not None else None
+
+  p0 = PRIMES_61[0]
+  for cur_deg in range(0, max_deg + 1):
+    new_mons = _monoms_deg(cur_deg)
+    for m in new_mons:
+      monom_to_idx[m] = len(monoms_up_to)
+      monoms_up_to.append(m)
+    n_mon = len(monoms_up_to)
+    n_cols = n_gens * n_mon
+
+    eq_rows_q: List[List[sp.Rational]] = []
+    for e in cut_list:
+      z_e = z_vars[e]
+      other_z = [z for idx, z in enumerate(z_vars) if idx != e]
+      monom_map: Dict[Tuple[int, ...], List[sp.Rational]] = {}
+      for g_idx in range(n_gens):
+        psi_e_cut = psi_cut.get((g_idx, e), sp.Integer(0))
+        if psi_e_cut == 0:
+          continue
+        for m_idx, mon in enumerate(monoms_up_to):
+          mon_cut = sp.expand(mon.subs(z_e, 0))
+          if mon_cut == 0:
+            continue
+          term = sp.expand(mon_cut * psi_e_cut)
+          col = g_idx * n_mon + m_idx
+          if not other_z:
+            row = monom_map.setdefault((), [sp.Rational(0)] * n_cols)
+            row[col] += sp.Rational(term)
+          else:
+            poly = sp.Poly(term, *other_z)
+            for exp_tup, c_val in poly.terms():
+              row = monom_map.setdefault(exp_tup, [sp.Rational(0)] * n_cols)
+              row[col] += sp.Rational(c_val)
+      for row in monom_map.values():
+        if any(v != 0 for v in row):
+          eq_rows_q.append(row)
+
+    null_q, bas0 = _lift_nullspace_crt(eq_rows_q, n_cols)
+    if not null_q:
+      syz_coeffs_by_deg[cur_deg] = []
+      continue
+
+    redundant_rows_modp = []
+    for prev_deg, prev_items in syz_coeffs_by_deg.items():
+      if not prev_items:
+        continue
+      shift_d = cur_deg - prev_deg
+      for sh_mon in _monoms_deg(shift_d) if shift_d >= 1 else [sp.Integer(1)]:
+        for p_nmon, pvec in prev_items:
+          r_red = [0] * n_cols
+          for g_idx in range(n_gens):
+            for pm_idx in range(p_nmon):
+              qv = pvec[g_idx * p_nmon + pm_idx]
+              if qv != 0:
+                prod_m = sp.expand(sh_mon * monoms_up_to[pm_idx])
+                new_m_idx = monom_to_idx[prod_m]
+                r_red[g_idx * n_mon + new_m_idx] = (
+                    int(qv.p) * pow(int(qv.q) % p0, p0 - 2, p0)
+                ) % p0
+          if any(r_red):
+            redundant_rows_modp.append(r_red)
+
+    minimal_q = _filter_minimal_generators_fp(null_q, bas0, redundant_rows_modp, n_cols, p0)
+    syz_coeffs_by_deg[cur_deg] = [(n_mon, v) for v in minimal_q]
+
+    for coeffs in minimal_q:
+      phi_vec = [sp.Integer(0)] * n_z
+      phi_0 = sp.Integer(0)
+      for g_idx in range(n_gens):
+        p_ij = sp.expand(sum(coeffs[g_idx * n_mon + m_idx] * monoms_up_to[m_idx] for m_idx in range(n_mon)))
+        if p_ij == 0:
+          continue
+        for a in range(n_z):
+          phi_vec[a] = sp.expand(phi_vec[a] + p_ij * psi_sub[g_idx][a])
+        phi_0 = sp.expand(phi_0 + p_ij * psi0_sub[g_idx])
+      if verify:
+        for e in cut_list:
+          if sp.expand(phi_vec[e].subs(z_vars[e], 0)) != 0:
+            raise RuntimeError(f"Blueprint C cut divisibility failed on z_{e}.")
+        if b_det is not None and sp.expand(sum(phi_vec[a] * db_dz[a] for a in range(n_z)) + phi_0 * b_det) != 0:
+          raise RuntimeError("Blueprint C Baikov syzygy identity failed.")
+      all_syzygies.append((phi_vec, phi_0))
+
+  return {
+      "n_syzygies": len(all_syzygies),
+      "syzygies": all_syzygies,
+      "syzygies_by_degree": {d: len(v) for d, v in syz_coeffs_by_deg.items()},
+      "vanishing_minors": len(minor_poset["vanishing_minors"]),
+      "t_total": time.perf_counter() - t0,
+      "backend": "blueprint_c_orbit_rref_crt",
+  }
+
+
+def baikov_maximal_cut_isp_syzygies(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    cut_indices: Sequence[int],
+    max_deg: int = 2,
+    param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
+    verify: bool = True,
+) -> Dict[str, object]:
+  """Mode A (Maximal-Cut-Only, nu_e = 1): n_ISP-variable cut syzygies on B_cut(z_ISP).
+
+  Restricts tangent generators psi^{(I,J)} to z_e = 0 (e in cut_indices) so all
+  monomial ansatzes live strictly in n_ISP = n - |S_cut| variables (e.g. 2 vars
+  for the 2-loop double box instead of 9), enforcing sum phi_a dB_cut/dz_a + phi_0 B_cut = 0.
+  """
+  t0 = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  cut_set = set(cut_indices)
+  isp_indices = [i for i in range(n_z) if i not in cut_set]
+  isp_vars = [z_vars[i] for i in isp_indices]
+
+  sub = dict(param_subs or {})
+  for e in cut_set:
+    sub[z_vars[e]] = sp.Integer(0)
+
+  gens = baikov_tangent_vectors(g_mat, z_vars, n_loops, verify=False)
+  n_gens = len(gens)
+
+  w_cut = [[sp.expand(psi_vec[e].subs(sub)) for _, psi_vec, _ in gens] for e in sorted(cut_set)]
+  psi_isp_sub = [[sp.expand(psi_vec[a].subs(sub)) for a in isp_indices] for _, psi_vec, _ in gens]
+  psi0_sub = [sp.expand(psi_0.subs(sub)) for _, _, psi_0 in gens]
+
+  b_cut = sp.expand(g_mat.subs(sub).det()) if verify else None
+  db_cut = [sp.diff(b_cut, z) for z in isp_vars] if b_cut is not None else None
+
+  def _isp_monoms_deg(d: int) -> List[sp.Expr]:
+    if d == 0:
+      return [sp.Integer(1)]
+    if not isp_vars:
+      return []
+    return [prod(c) for c in combinations_with_replacement(isp_vars, d)]
+
+  all_syzygies: List[Tuple[List[sp.Expr], sp.Expr]] = []
+  syz_coeffs_by_deg: Dict[int, List[Tuple[int, List[sp.Rational]]]] = {}
+  monoms_up_to: List[sp.Expr] = []
+  monom_to_idx: Dict[sp.Expr, int] = {}
+  p0 = PRIMES_61[0]
+
+  for cur_deg in range(0, max_deg + 1):
+    new_mons = _isp_monoms_deg(cur_deg)
+    for m in new_mons:
+      monom_to_idx[m] = len(monoms_up_to)
+      monoms_up_to.append(m)
+    n_mon = len(monoms_up_to)
+    n_cols = n_gens * n_mon
+
+    eq_rows_q: List[List[sp.Rational]] = []
+    for r_cut_idx in range(len(cut_set)):
+      monom_map: Dict[Tuple[int, ...], List[sp.Rational]] = {}
+      for g_idx in range(n_gens):
+        w_ec = w_cut[r_cut_idx][g_idx]
+        if w_ec == 0:
+          continue
+        for m_idx, mon in enumerate(monoms_up_to):
+          term = sp.expand(mon * w_ec)
+          col = g_idx * n_mon + m_idx
+          if not isp_vars:
+            row = monom_map.setdefault((), [sp.Rational(0)] * n_cols)
+            row[col] += sp.Rational(term)
+          else:
+            poly = sp.Poly(term, *isp_vars)
+            for exp_tup, c_val in poly.terms():
+              row = monom_map.setdefault(exp_tup, [sp.Rational(0)] * n_cols)
+              row[col] += sp.Rational(c_val)
+      for row in monom_map.values():
+        if any(v != 0 for v in row):
+          eq_rows_q.append(row)
+
+    null_q, bas0 = _lift_nullspace_crt(eq_rows_q, n_cols)
+    if not null_q:
+      syz_coeffs_by_deg[cur_deg] = []
+      continue
+
+    redundant_rows_modp = []
+    for prev_deg, prev_items in syz_coeffs_by_deg.items():
+      if not prev_items:
+        continue
+      shift_d = cur_deg - prev_deg
+      for sh_mon in _isp_monoms_deg(shift_d) if shift_d >= 1 else [sp.Integer(1)]:
+        for p_nmon, pvec in prev_items:
+          r_red = [0] * n_cols
+          for g_idx in range(n_gens):
+            for pm_idx in range(p_nmon):
+              qv = pvec[g_idx * p_nmon + pm_idx]
+              if qv != 0:
+                prod_m = sp.expand(sh_mon * monoms_up_to[pm_idx])
+                new_m_idx = monom_to_idx[prod_m]
+                r_red[g_idx * n_mon + new_m_idx] = (
+                    int(qv.p) * pow(int(qv.q) % p0, p0 - 2, p0)
+                ) % p0
+          if any(r_red):
+            redundant_rows_modp.append(r_red)
+
+    minimal_q = _filter_minimal_generators_fp(null_q, bas0, redundant_rows_modp, n_cols, p0)
+    syz_coeffs_by_deg[cur_deg] = [(n_mon, v) for v in minimal_q]
+
+    for coeffs in minimal_q:
+      phi_isp = [sp.Integer(0)] * len(isp_indices)
+      phi_0 = sp.Integer(0)
+      for g_idx in range(n_gens):
+        p_ij = sp.expand(sum(coeffs[g_idx * n_mon + m_idx] * monoms_up_to[m_idx] for m_idx in range(n_mon)))
+        if p_ij == 0:
+          continue
+        for k_pos in range(len(isp_indices)):
+          phi_isp[k_pos] = sp.expand(phi_isp[k_pos] + p_ij * psi_isp_sub[g_idx][k_pos])
+        phi_0 = sp.expand(phi_0 + p_ij * psi0_sub[g_idx])
+      if verify and b_cut is not None:
+        id_res = sum(phi_isp[k] * db_cut[k] for k in range(len(isp_indices))) + phi_0 * b_cut
+        if sp.expand(id_res) != 0:
+          raise RuntimeError("Maximal-cut ISP Baikov syzygy identity failed on B_cut.")
+      all_syzygies.append((phi_isp, phi_0))
+
+  return {
+      "n_syzygies": len(all_syzygies),
+      "syzygies": all_syzygies,
+      "isp_indices": isp_indices,
+      "isp_vars": isp_vars,
+      "syzygies_by_degree": {d: len(v) for d, v in syz_coeffs_by_deg.items()},
+      "t_total": time.perf_counter() - t0,
+      "backend": "blueprint_c_maximal_cut_isp",
+  }
+
+
+def solve_baikov_maximal_cut_isp_laporta(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    cut_indices: Sequence[int],
+    param_subs: Dict[sp.Symbol, sp.Rational],
+    d_val: sp.Rational = sp.Rational(17, 4),
+    isp_seeds: Optional[Sequence[Tuple[int, ...]]] = None,
+    max_deg: int = 2,
+) -> Dict[str, object]:
+  """Mode A (Maximal-Cut-Only, nu_e = 1): Fast n_ISP-variable Laporta reduction on B_cut(z_ISP)."""
+  import flint
+
+  t0 = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  cut_set = set(cut_indices)
+  k_dim = g_mat.rows
+  gamma_val = sp.Rational(d_val - k_dim - 1, 2)
+
+  syz_res = baikov_maximal_cut_isp_syzygies(
+      g_mat, z_vars, n_loops, cut_indices, max_deg=max_deg, param_subs=param_subs, verify=True
+  )
+  t_syz = syz_res["t_total"]
+  isp_vars = syz_res["isp_vars"]
+  n_isp = len(isp_vars)
+  isp_indices = syz_res["isp_indices"]
+
+  if isp_seeds is None:
+    isp_seeds = [(0,) * n_isp] + [tuple(-1 if j == i else 0 for j in range(n_isp)) for i in range(n_isp)]
+
+  eqs = []
+  all_integrals = set()
+  for phi_isp, phi_0 in syz_res["syzygies"]:
+    div_phi = sp.expand(sum(sp.diff(phi_isp[k], isp_vars[k]) for k in range(n_isp)))
+    q_p, r_c = [], []
+    for k, zk in enumerate(isp_vars):
+      rem = sp.expand(phi_isp[k].subs(zk, 0))
+      quo = sp.Poly(sp.expand(phi_isp[k] - rem), *isp_vars).quo(sp.Poly(zk, *isp_vars)).as_expr() if isp_vars else sp.Integer(0)
+      q_p.append(sp.expand(quo))
+      r_c.append(rem)
+
+    for sd in isp_seeds:
+      poly_part = sp.expand(div_phi - gamma_val * phi_0 - sum(sd[k] * q_p[k] for k in range(n_isp) if sd[k] != 0))
+      eq: Dict[Tuple[int, ...], sp.Rational] = {}
+      if poly_part != 0:
+        for exp_t, c in sp.Poly(poly_part, *isp_vars).terms():
+          nu_t = tuple(sd[k] - exp_t[k] for k in range(n_isp))
+          eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+      for k in range(n_isp):
+        if sd[k] != 0 and r_c[k] != 0:
+          for exp_t, c in sp.Poly(sp.expand(-sd[k] * r_c[k]), *isp_vars).terms():
+            nu_t = tuple((sd[j] + 1 if j == k else sd[j] - exp_t[j]) for j in range(n_isp))
+            eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + sp.Rational(c)
+      eq = {k: v for k, v in eq.items() if v != 0}
+      if eq:
+        eqs.append(eq)
+        all_integrals.update(eq.keys())
+
+  ordered_ints = sorted(all_integrals, key=lambda nt: (sum(max(0, x) for x in nt) + sum(max(0, -x) for x in nt), sum(abs(x) for x in nt), nt), reverse=True)
+  n_cols = len(ordered_ints)
+
+  def _get_rref(p):
+    rows_m = [[(int(eq[nt].p) * pow(int(eq[nt].q) % p, p - 2, p)) % p if nt in eq else 0 for nt in ordered_ints] for eq in eqs]
+    m_fp = flint.nmod_mat(len(rows_m), n_cols, [x for r in rows_m for x in r], p)
+    rf, rk = m_fp.rref()
+    return [[int(rf[i, j]) for j in range(n_cols)] for i in range(rk)]
+
+  p0 = PRIMES_61[0]
+  rref0 = _get_rref(p0)
+  piv_cols = [next(c for c in range(n_cols) if rref0[r][c] != 0) for r in range(len(rref0))]
+  piv_set = set(piv_cols)
+  master_cols = [c for c in range(n_cols) if c not in piv_set]
+  masters_isp = [ordered_ints[c] for c in master_cols]
+
+  crt_coeffs = [[(p0 - rref0[r_i][mc]) % p0 for mc in master_cols] for r_i in range(len(piv_cols))]
+  crt_mod = p0
+  p_idx = 1
+  p_ver = PRIMES_61[p_idx]
+  p_idx += 1
+  rref_v = _get_rref(p_ver)
+  ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+
+  while True:
+    all_ok = len(rref_v) == len(piv_cols)
+    cands = []
+    if all_ok:
+      for r_i in range(len(piv_cols)):
+        row_q = []
+        for m_pos in range(len(master_cols)):
+          rec = wang_rational_reconstruct(crt_coeffs[r_i][m_pos], crt_mod)
+          if rec is None or rec[1] % p_ver == 0 or (rec[0] * pow(rec[1] % p_ver, p_ver - 2, p_ver)) % p_ver != ver_coeffs[r_i][m_pos]:
+            all_ok = False
+            break
+          row_q.append(sp.Rational(rec[0], rec[1]))
+        if not all_ok:
+          break
+        cands.append(row_q)
+    if all_ok:
+      lifted_q = cands
+      break
+    for r_i in range(len(piv_cols)):
+      for m_pos in range(len(master_cols)):
+        crt_coeffs[r_i][m_pos], _ = crt_pair(crt_coeffs[r_i][m_pos], crt_mod, ver_coeffs[r_i][m_pos], p_ver)
+    crt_mod *= p_ver
+    p_ver = PRIMES_61[p_idx]
+    p_idx += 1
+    rref_v = _get_rref(p_ver)
+    ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+
+  def _to_full(nu_isp):
+    out_full = [1 if i in cut_set else 0 for i in range(n_z)]
+    for pos, i_idx in enumerate(isp_indices):
+      out_full[i_idx] = nu_isp[pos]
+    return tuple(out_full)
+
+  masters_full = [_to_full(m) for m in masters_isp]
+  reductions = {_to_full(m): {_to_full(m): sp.Integer(1)} for m in masters_isp}
+  for r_i, p_col in enumerate(piv_cols):
+    rmap = {_to_full(masters_isp[mp]): lifted_q[r_i][mp] for mp in range(len(masters_isp)) if lifted_q[r_i][mp] != 0}
+    reductions[_to_full(ordered_ints[p_col])] = rmap
+
+  return {
+      "reductions": reductions,
+      "masters": masters_full,
+      "n_syzygies": syz_res["n_syzygies"],
+      "n_eqs": len(eqs),
+      "t_syz": t_syz,
+      "t_total": time.perf_counter() - t0,
+      "backend": "blueprint_c_maximal_cut_isp",
+  }
+
+
+

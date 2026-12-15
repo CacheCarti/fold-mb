@@ -54,11 +54,23 @@ class HyperplaneArrangement:
 
     self.normals = []
     self.consts = []
+    self.scale_factors = []
     zero_subs = {v: 0 for v in self.vars_z}
-    for expr in self.exprs:
+    for idx_e, expr in enumerate(self.exprs):
       poly = sp.Poly(expr, *self.vars_z)
-      self.normals.append([int(poly.coeff_monomial(v)) for v in self.vars_z])
-      self.consts.append(sp.cancel(expr.subs(zero_subs)))
+      if poly.total_degree() > 1:
+        raise ValueError(f"Hyperplane {self.labels[idx_e]} is nonlinear: {expr}")
+      raw_coeffs = [poly.coeff_monomial(v) for v in self.vars_z]
+      if any(not c.is_Rational for c in raw_coeffs):
+        raise ValueError(f"Hyperplane {self.labels[idx_e]} has non-rational normal: {raw_coeffs}")
+      rat_coeffs = [sp.Rational(c) for c in raw_coeffs]
+      import math
+      lcm_den = math.lcm(*[int(c.q) for c in rat_coeffs]) if rat_coeffs else 1
+      self.scale_factors.append(lcm_den)
+      self.normals.append([int(c * lcm_den) for c in rat_coeffs])
+      self.consts.append(sp.cancel(expr.subs(zero_subs) * lcm_den))
+      if lcm_den != 1:
+        self.exprs[idx_e] = sp.expand(expr * lcm_den)
 
     self.circuits = []
     self.broken_circuits = []

@@ -110,14 +110,56 @@ def build_sunset_diff_eq(symbolic=True, d_val=None, mass2_vals=None):
   return A_dict, MASTERS, mass2, d_sym
 
 
+def _is_order2_reducible_over_qx(c0, c1, x_var):
+  """Check if y'' - c1*y' - c0*y = 0 factors over Q(x) via rational Riccati test."""
+  p1 = sp.cancel(-c1)
+  p0 = sp.cancel(-c0)
+  if p0 == 0:
+    return True
+  # Check if Riccati ODE r' + r^2 + p1*r + p0 = 0 has a simple rational solution
+  # Candidate poles are roots of denominators of p1, p0 plus 0
+  den1 = sp.denom(p1)
+  den0 = sp.denom(p0)
+  den_lcm = sp.lcm(den1, den0)
+  if den_lcm.is_number:
+    return False
+  try:
+    facs = sp.factor_list(den_lcm, x_var)[1]
+  except Exception:
+    return False
+  # Build candidate rational ansatz from linear denominator factors: sum a_i / f_i
+  lin_poles = [f for f, _ in facs if sp.Poly(f, x_var).degree() == 1]
+  if not lin_poles:
+    return False
+  from itertools import product
+  cand_exps = []
+  for f in lin_poles:
+    root = sp.solve(f, x_var)[0]
+    a_res = sp.limit((x_var - root) * p1, x_var, root)
+    b_res = sp.limit(((x_var - root) ** 2) * p0, x_var, root)
+    if a_res.is_Rational and b_res.is_Rational:
+      # rho*(rho - 1) + a_res*rho + b_res = 0
+      disc = (a_res - 1) ** 2 - 4 * b_res
+      if disc >= 0:
+        sq = sp.sqrt(disc)
+        if sq.is_Rational:
+          r1 = sp.Rational(-(a_res - 1) + sq, 2)
+          r2 = sp.Rational(-(a_res - 1) - sq, 2)
+          cand_exps.append(list({r1, r2, sp.Integer(0)}))
+          continue
+    cand_exps.append([sp.Integer(0)])
+  for combo in product(*cand_exps):
+    r_cand = sum(c / f for c, f in zip(combo, lin_poles))
+    if sp.cancel(sp.diff(r_cand, x_var) + r_cand**2 + p1 * r_cand + p0) == 0:
+      return True
+  return False
+
+
 def extract_sector_picard_fuchs(A_mat, x_var, eps=None):
   """Extract scalar Picard-Fuchs operator via cyclic-vector elimination at eps=0.
 
-  Returns dict with keys:
-      'order': minimal order m <= n of the scalar ODE for I_0
-      'coeffs': [c_0, ..., c_{m-1}] for y^{(m)} - sum c_k y^{(k)} = 0
-      'sector': 'polylog' | 'elliptic' | 'k3' | 'calabi_yau'
-      'cyclic_matrix': M_m transforming I -> [y, y', ..., y^{(m-1)}]^T
+  Tests irreducibility over Q(x) for order-2 operators so reducible 2-master
+  polylogarithmic systems (e.g. bubbles) are never misclassified as elliptic.
   """
   n = A_mat.rows
   A0 = A_mat.subs(eps, 0) if eps is not None else A_mat
@@ -132,16 +174,25 @@ def extract_sector_picard_fuchs(A_mat, x_var, eps=None):
     if k <= n:
       test_mat = sp.Matrix.vstack(mat_prev, u_next)
       if test_mat.rank() == mat_prev.rank():
-        # Express u_next as linear combination of rows[0..k-1]
-        # Solve mat_prev.T * c = u_next.T
         coeffs_vec = mat_prev.T.LUsolve(u_next.T)
         coeffs = [sp.cancel(coeffs_vec[j, 0]) for j in range(k)]
         order = k
-        sector_map = {1: "polylog", 2: "elliptic", 3: "k3"}
+        if order == 1:
+          sector = "polylog"
+        elif order == 2:
+          is_tri = (n == 2 and (A0[0, 1] == 0 or A0[1, 0] == 0))
+          if is_tri or _is_order2_reducible_over_qx(coeffs[0], coeffs[1], x_var):
+            sector = "polylog"
+          else:
+            sector = "elliptic"
+        elif order == 3:
+          sector = "k3"
+        else:
+          sector = "calabi_yau"
         return {
             "order": order,
             "coeffs": coeffs,
-            "sector": sector_map.get(order, "calabi_yau"),
+            "sector": sector,
             "cyclic_matrix": mat_prev,
         }
     rows.append(u_next)

@@ -561,23 +561,32 @@ def fold_mb_epsilon_resolve(
   t0 = time.perf_counter()
   vars_z = tuple(vars_z)
 
-  # Well-separated primes (q_{i+1} > 3*q_i) prevent accidental linear collisions across depths
+  normals = []
+  for expr in gamma_num_forms:
+    p = sp.Poly(expr, *vars_z)
+    raw_c = [p.coeff_monomial(v) for v in vars_z]
+    if any(not c.is_Rational for c in raw_c):
+      raise ValueError(f"Gamma normal vector must be rational; got {raw_c}")
+    rat_c = [sp.Rational(c) for c in raw_c]
+    import math
+    lcm_d = math.lcm(*[int(c.q) for c in rat_c]) if rat_c else 1
+    normals.append([int(c * lcm_d) for c in rat_c])
+
+  # Cramer-minor-separated ghost weights: p_{a+1} > B_Cramer * p_a
+  import math
+  max_abs_n = max((abs(v) for row in normals for v in row), default=1)
+  b_cramer = max(3, math.factorial(max(1, len(vars_z))) * (max(1, max_abs_n) ** max(1, len(vars_z))))
   primes = []
   cand = 2
   while len(primes) < len(gamma_num_forms):
     if sp.isprime(cand):
       primes.append(cand)
-      cand = 3 * cand + 1
+      cand = b_cramer * cand + 1
     else:
       cand += 1
 
   delta = sp.Symbol("_delta_ghost", positive=True)
   reg_num = [expr + primes[i] * delta for i, expr in enumerate(gamma_num_forms)]
-
-  normals = []
-  for expr in gamma_num_forms:
-    p = sp.Poly(expr, *vars_z)
-    normals.append([int(p.coeff_monomial(v)) for v in vars_z])
 
   vertices_0d = []
   leftovers = []
