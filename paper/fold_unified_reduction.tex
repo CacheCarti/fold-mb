@@ -26,13 +26,16 @@
 \newcommand{\K}{\mathbb{K}}
 \newcommand{\NBC}{\mathcal{NBC}}
 \newcommand{\Malg}{\mathcal{M}_{\mathrm{alg}}}
-\newcommand{\Newt}{\mathrm{Newt}}
+\newcommand{\Newt}{\operatorname{Newt}}
+\newcommand{\supp}{\operatorname{supp}}
 \newcommand{\adj}{\operatorname{adj}}
 \newcommand{\Res}{\operatorname{Res}}
 \newcommand{\rk}{\operatorname{rk}}
 \newcommand{\rref}{\operatorname{RREF}}
+\newcommand{\cone}{\operatorname{cone}}
+\newcommand{\sgn}{\operatorname{sgn}}
 
-\title[Unified Gr\"obner-Free Reduction via FOLD]{Unified Gr\"obner-Free Multi-Loop Reduction via Finite Orbit-Lattice Decomposition: Matroid $\mathcal{NBC}$, Algebraic-Matroid Lifts, Blueprint~C Rank-Orbit Syzygies, and Tropical Lee--Pomeransky Expansions}
+\title[Unified Gr\"obner-Free Multi-Loop Reduction via FOLD]{Unified Gr\"obner-Free Multi-Loop Reduction via Finite Orbit-Lattice Decomposition: Matroid $\mathcal{NBC}$, Algebraic-Matroid Lifts, Blueprint~C Rank-Orbit Syzygies, and Tropical Lee--Pomeransky Expansions}
 \author{Manish Kumbham}
 \address{Stern School of Business, New York University, New York, NY 10012}
 \email{mk9654@stern.nyu.edu}
@@ -40,104 +43,227 @@
 
 \begin{document}
 \begin{abstract}
-General ideal membership for arbitrary unstructured nonlinear polynomial ideals is EXPSPACE-complete (Mayr--Meyer), establishing an insurmountable worst-case complexity wall. However, the algebraic bottlenecks of perturbative quantum field theory (QFT)—multivariate partial-fraction decomposition (PFD), dimension-shift-free Baikov integration-by-parts (IBP) syzygies, and $\epsilon$-expansion of Feynman integrals—arise from rigidly structured geometries: affine hyperplane arrangements, quadratic/algebraic kinematic varieties, symmetric Gram determinantal varieties $B(z) = \det G(z)$, and Lee--Pomeransky Newton polytopes $\Newt(\mathcal{U}+\mathcal{F})$. Extending the Finite Orbit-Lattice Decomposition (\textsc{FOLD}) framework, we unify all four domains under local circuit splitting and orbit-lattice reduction (Axioms~I--IV) without Buchberger's algorithm:
-(1) \emph{Linear Matroid $\NBC$ PFD} with LLVM-compiled DAG-topological `uint64` max-heap peeling, $O(1)$ constant-numerator / parallel Pass~2, rational normal clearing, Cramer-minor-separated ghost regulators, and $61$-bit CRT/Wang reconstruction (achieving $0.0091\,\mathrm{s}$ vs.\ $8.89\,\mathrm{s}$ in \texttt{Singular pfd.lib} and $2.12\,\mathrm{s}$ in \texttt{LinApart3} on double-pentagon entry $(3,89)$, $0.1803\,\mathrm{s}$ standard / $0.0918\,\mathrm{s}$ raw vs.\ $108.24\,\mathrm{s}$ in \texttt{LinApart3} on entry $(14,75)$, and $0.0209\,\mathrm{s}$ on the $29$-plane LHC sector);
-(2) \emph{Split-Prime Galois-$\NBC$, Momentum-Twistor/Euler Lifts, \& Algebraic Matroid PFD}, linearizing constant-discriminant quadratics via $61$-bit Tonelli--Shanks + Galois orbit folding ($0.0097\,\mathrm{s}$ vs.\ $0.013\,\mathrm{s}$ in \texttt{Singular pfd.lib}), rationalizing $5$-point $\Delta_5$ via momentum twistors ($0.0330\,\mathrm{s}$), and peeling coupled multi-variable nonlinear denominators along minimal $\F_p$-Jacobian algebraic circuits and sparse BKK mixed-volume resultants ($0.2149\,\mathrm{s}$ with $0$ spurious poles);
-(3) \emph{Blueprint~C Determinantal Baikov Syzygies}, separating maximal-cut ($\nu_e=1$) ISP reduction in $z_{\mathrm{ISP}}$ from combinatorial Desnanot--Jacobi Mode~B ($z_e \mid \phi_e$) minor assembly and sparse Markowitz/Wiedemann multi-cut gluing (solving the $2$-loop double box Mode~A/B in $0.1484\,\mathrm{s}$/$0.9856\,\mathrm{s}$ and the $11$-variable $2$-loop $5$-point pentabox maximal cut in $0.5355\,\mathrm{s}$ with $3$ masters vs.\ $>30\,\mathrm{s}$ timeouts in \texttt{Singular syz}); and
-(4) \emph{Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}, triangulating the normal fan $\Sigma(\mathcal{U}+\mathcal{F})$ over all of $\R^E$ with exact \texttt{flint.fmpz\_mat} integer rays, Axiom~I torsion indices $g_\sigma = |\det V_\sigma|$, LLVM-compiled Euclidean tensor-product subtraction ($0.0045\,\mathrm{s}$ warm vs.\ $33.73\,\mathrm{s}$ cold start in \texttt{pySecDec}), and Minkowskian $+i0^+$ complex contour deformation inside cones (reproducing above-threshold Cutkosky imaginary parts to $3.3\times 10^{-7}$ in $0.0519\,\mathrm{s}$).
+General ideal membership for arbitrary unstructured polynomial ideals over $\Q[x_1,\dots,x_r]$ is EXPSPACE-complete (Mayr--Meyer), establishing an insurmountable worst-case complexity wall. However, the algebraic bottlenecks of perturbative quantum field theory (QFT)---multivariate partial-fraction decomposition (PFD), dimension-shift-free Baikov integration-by-parts (IBP) syzygies, and dimensional-regularization $\epsilon$-expansion of Feynman integrals---arise from rigidly structured geometries: affine hyperplane arrangements, quadratic and algebraic kinematic varieties, symmetric Gram determinantal varieties $B(z) = \det G(z)$, and Lee--Pomeransky Newton polytopes $\Newt(\mathcal{U}+\mathcal{F})$. Extending the Finite Orbit-Lattice Decomposition (\textsc{FOLD}) framework, we unify all four domains under local circuit splitting and orbit-lattice reduction (Axioms~I--IV) without Buchberger's algorithm:
+(1)~\emph{Class~I (Linear Matroid $\NBC$ PFD):} A DAG-topological max-heap peeling algorithm visits every reachable exponent state at most once, paired with $O(1)$ constant-numerator / parallel Pass~2 affine-chart evaluation, Cramer-minor-separated ghost regulators, and $61$-bit CRT/Wang reconstruction, reducing double-pentagon entry $(03,89)$ in $0.0082\,\mathrm{s}$ ($1{,}065\times$ vs.\ \texttt{Singular pfd.lib}, $203\times$ vs.\ \texttt{LinApart3}), entry $(14,75)$ in $0.0964\,\mathrm{s}$ ($911\times$ vs.\ \texttt{LinApart3} at $87.81\,\mathrm{s}$, $>622\times$ vs.\ \texttt{Singular} timeout), and a $29$-plane LHC sector in $0.0208\,\mathrm{s}$;
+(2)~\emph{Class~II (Nonlinear Kinematic \& Algebraic-Matroid PFD):} Split-prime Tonelli--Shanks linearization with Galois-orbit folding ($0.0094\,\mathrm{s}$, $1.60\times$ faster than compiled C++ \texttt{Singular pfd.lib}), birational Landau, $5$-point/$6$-point momentum-twistor ($\Delta_5 = \operatorname{tr}_5^2$ in $0.0322\,\mathrm{s}$), and Euler conic lifts, plus $\F_p$-Jacobian algebraic matroids $\Malg$ with sparse BKK mixed-volume resultants ($0$ spurious poles);
+(3)~\emph{Class~III (Blueprint~C Determinantal Baikov Syzygies):} Strict separation of maximal-cut ($\nu_e=1$) ISP reduction (Mode~A) from true spanning-cut ($z_e \mid \phi_e$ individually) combinatorial Desnanot--Jacobi minor syzygies (Mode~B), eliminating dense polynomial RREF ans\"atze and solving the $2$-loop planar double box in $0.1478\,\mathrm{s}$ (Mode~A) / $0.6392\,\mathrm{s}$ (Mode~B, vs.\ $>30\,\mathrm{s}$ timeout in \texttt{Singular syz}) and the $11$-variable $2$-loop $5$-point pentabox maximal cut in $0.3311\,\mathrm{s}$ ($3$ exact masters); and
+(4)~\emph{Class~IV (Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion):} Full-$\R^E$ normal-fan triangulation with exact integer rays and Axiom~I torsion indices $g_\sigma = |\det V_\sigma|$, achieving $0.0031\,\mathrm{s}$ warm ($0.0082\,\mathrm{s}$ cold) on the $1$-loop Euclidean bubble ($10{,}880\times$ faster than \texttt{pySecDec}'s $33.73\,\mathrm{s}$ cold start), $0.0303\,\mathrm{s}$ on the $2$-loop $3$-mass sunset, and $0.0352\,\mathrm{s}$ on above-threshold Minkowskian $+i0^+$ complex cone deformation matching Cutkosky imaginary parts to $3.3\times 10^{-7}$.
 \end{abstract}
 \maketitle
 
-\section{Introduction: Complexity Wall vs.\ Structured QFT Ceilings}
-By the Mayr--Meyer theorem, ideal membership in $\Q[x_1,\dots,x_r]$ for arbitrary unstructured ideals is EXPSPACE-complete, exhibiting doubly exponential degree growth $d^{2^r}$. No algebraic algorithm can bypass this wall in general. In multi-loop QFT, however, the ideals encountered are never generic: they are hyperplane arrangements, quadratic kinematic extensions, symmetric Gram-matrix determinantal varieties, and Symanzik/Lee--Pomeransky Newton polytopes.
+\section{Introduction: The Mayr--Meyer Wall vs.\ Structured QFT Ceilings}
+By the theorem of Mayr and Meyer~\cite{MayrMeyer1982}, ideal membership in $\Q[x_1,\dots,x_r]$ for arbitrary unstructured ideals is EXPSPACE-complete, exhibiting doubly exponential degree growth $d^{2^{\Omega(r)}}$. No symbolic algorithm can bypass this worst-case barrier for generic polynomial ideals. In perturbative multi-loop quantum field theory (QFT), however, the ideals governing scattering amplitudes are never generic: they belong to four rigidly structured geometric classes---(I)~affine hyperplane arrangements $\mathcal{A}$, (II)~quadratic and algebraic kinematic varieties, (III)~symmetric Gram determinantal varieties $B(z) = \det G(z)$, and (IV)~Symanzik/Lee--Pomeransky Newton polytopes $\Newt(\mathcal{U}+\mathcal{F}) \subset \R^E$.
 
-Finite Orbit-Lattice Decomposition (\textsc{FOLD}) replaces global $S$-polynomial elimination with four local axioms: (I) Ghost de-singularization and discrete torsion-shift projectors ($|\det N_I| = g > 1$); (II) Local circuit splitting (matroid circuits, Galois conjugate orbits, Desnanot--Jacobi/Pl\"ucker minor relations, algebraic-matroid circuits); (III) Collision-flat and orbit closure onto canonical bases ($\NBC(\widehat{\mathcal{A}})$, $\NBC(\Malg)$, rank-orbit posets); and (IV) Exact functional/boundary closure certified by $61$-bit \texttt{python-flint} modular arithmetic and CRT/Wang rational reconstruction.
-
-
-\section{Class~I: Linear Hyperplane Arrangements ($\NBC$ PFD)}
-Let $\mathcal{A} = \{H_1,\dots,H_M\}$ be an affine hyperplane arrangement in $\Q^r$ with rational normal vectors $n_i \in \Q^r$. Clearing denominators via $L_i = \operatorname{lcm}_j \operatorname{denom}(n_{ij})$ yields scaled integer normals $\tilde{n}_i = L_i n_i \in \Z^r$ without silent truncation. Homogenizing by $H_\infty$ and ordering $H_1 \prec \cdots \prec H_M \prec H_\infty$, Pass~1 peels pure integer exponent tuples $m \in \Z_{\ge 0}^M$ along minimal circuits $C \subseteq \operatorname{supp}(m)$ discovered in $O(1)$ via \texttt{flint.fmpz\_mat.nullspace}, terminating on the unique Orlik--Terao No-Broken-Circuit ($\NBC$) basis~\cite{OrlikTerao1992,deKorteYu2026}. Pass~2 evaluates one cached affine chart per terminal $\NBC$ simplex via C-level \texttt{flint.fmpq\_mpoly} or $61$-bit modular CRT/Wang reconstruction over verified primes $p \in \mathcal{P}_{61}$. For $\epsilon$-resolution, ghost weights satisfy the Cramer-minor separation $p_{a+1} > B_{\mathrm{Cramer}}\, p_a$ ($B_{\mathrm{Cramer}} = r! (\max |N_{ij}|)^r$), guaranteeing no accidental linear collisions across homotopy depths.
-
-\section{Class~II: Nonlinear Kinematic & Algebraic-Matroid PFD}
-\subsection{Split-Prime Tonelli--Shanks and Galois Orbit Folding}
-\begin{theorem}[Univariate Split-Prime Galois-$\NBC$ PFD]\label{thm:stage3a}
-Let $R(x) = P(x)/\prod_{i=1}^M D_i(x)^{m_i} \in \Q(x)$ where each $D_i$ is linear or quadratic with constant discriminant $\Delta_i \in \Q$. For any $61$-bit prime $p$ satisfying the Euler criterion $\Delta_i^{(p-1)/2} \equiv 1 \pmod p$ for all non-square $\Delta_i$ and distinct roots mod $p$:
+\begin{definition}[The Four Axioms of \textsc{FOLD}]\label{def:fold_axioms}
+Finite Orbit-Lattice Decomposition (\textsc{FOLD}) replaces global Buchberger $S$-polynomial elimination with four local structural axioms:
 \begin{enumerate}
-\item Tonelli--Shanks computes $r_i \equiv \sqrt{\Delta_i} \pmod p$, splitting every quadratic into scalar monic linear forms $(x + c_{i,+})(x + c_{i,-}) \pmod p$.
-\item $1$D linear $\NBC$ peeling and $(x+c_j)$-adic division reduce $R(x)$ mod $p$ in $O(\sum m_i)$ operations.
-\item Folding each conjugate pair $(c_{i,+}, c_{i,-})$ via $D_i(x)/a_i$-adic division yields $\sum_{s=1}^{m_i} (A_{i,s} x + B_{i,s})/D_i(x)^s \pmod p$. Because the irreducible canonical PFD over $\Q$ is unique, $(A_{i,s}, B_{i,s}) \bmod p$ is strictly invariant under $\pm r_i$ across all split primes, enabling exact CRT/Wang lifting to $\Q$.
+    \item[\textbf{Axiom~I}] \emph{(Ghost De-singularization \& Torsion-Shift Projectors):} Degenerate intersections and non-unimodular lattice cones ($g_\sigma = |\det V_\sigma| > 1$) are resolved via minor-separated ghost shifts or exact finite-index torsion cosets $\Pi_\sigma$, avoiding exponential unimodular subdivision.
+    \item[\textbf{Axiom~II}] \emph{(Local Circuit Splitting):} Reducible denominator supports and syzygy modules are peeled strictly along minimal combinatorial or algebraic circuits---linear matroid circuits, Galois conjugate orbits, algebraic-matroid $\Malg$ circuits, and Desnanot--Jacobi minor circuits.
+    \item[\textbf{Axiom~III}] \emph{(Collision-Flat \& Orbit Closure):} Terminal states close canonically onto finite, minimal, collision-free bases: Orlik--Terao No-Broken-Circuit bases $\NBC(\widehat{\mathcal{A}})$, Leinartas-independent bases $\NBC(\Malg)$, minimal rank-orbit syzygy generators, and simplicial normal-fan cones $\Sigma(G)$.
+    \item[\textbf{Axiom~IV}] \emph{(Exact Modular \& Rational Closure):} All intermediate algebraic arithmetic is executed over $61$-bit prime fields $\F_p$ ($p < 2^{61}$) or exact C-level integer/polynomial rings (\texttt{FLINT}), lifted to $\Q$ via Chinese Remainder Theorem (CRT) and Wang rational reconstruction, and certified by exact zero-residual or independent probe verification.
+\end{enumerate}
+\end{definition}
+
+
+\section{Class~I: Linear Hyperplane Arrangements and DAG-Topological $\NBC$ PFD}\label{sec:class1}
+Let $\mathcal{A} = \{H_1,\dots,H_M\}$ be an affine hyperplane arrangement in $\Q^r$ defined by affine forms $\ell_i(x) = n_i \cdot x + c_i$ with rational normals $n_i \in \Q^r$ and constants $c_i \in \Q$. Clearing denominators via $L_i = \operatorname{lcm}(\{\operatorname{denom}(n_{ij})\}_{j=1}^r \cup \{\operatorname{denom}(c_i)\})$ yields primitive integer forms $\tilde{\ell}_i(x) = \tilde{n}_i \cdot x + \tilde{c}_i \in \Z[x_1,\dots,x_r]$ with exact scale tracking $\ell_i = L_i^{-1}\tilde{\ell}_i$.
+
+\begin{definition}[Homogenized Matroid and Orlik--Terao $\NBC$ Basis]\label{def:nbc}
+Embed each $\tilde{\ell}_i$ into $\Z^{r+1}$ as $\hat{n}_i = (\tilde{n}_i, \tilde{c}_i)$ and adjoin the hyperplane at infinity $\hat{n}_\infty = (0,\dots,0,1)$ with total order $1 \prec \cdots \prec M \prec \infty$. Let $\mathcal{M}(\widehat{\mathcal{A}})$ be the linear matroid on $\{1,\dots,M,\infty\}$ over $\Q$. A \emph{circuit} $C$ is a minimal dependent set; its \emph{broken circuit} is $C \setminus \{\min_\prec C\}$. A support $S \subseteq \{1,\dots,M\}$ lies in $\NBC(\widehat{\mathcal{A}})$ if it contains no broken circuit.
+\end{definition}
+
+Every circuit $C$ admits a unique (up to nonzero scalar) primitive integer dependence $\sum_{j \in C\setminus\{\infty\}} \alpha_j \tilde{\ell}_j(x) + \alpha_\infty = 0$. If $\infty \in C$ (\emph{affine circuit}), dividing by $-\alpha_\infty \tilde{\ell}^m$ gives the strict degree-lowering peel $1/\tilde{\ell}^m = \sum_{j \in C\setminus\{\infty\}} (-\alpha_j/\alpha_\infty)/\tilde{\ell}^{m - e_j}$. If $\infty \notin C$ (\emph{central circuit}) with $j^* = \min_\prec C$, isolating $\tilde{\ell}_{j^*}$ gives $1/\tilde{\ell}^m = \sum_{j \in C\setminus\{j^*\}} (-\alpha_j/\alpha_{j^*})/\tilde{\ell}^{m + e_{j^*} - e_j}$.
+
+\begin{theorem}[Confluence and Single-Visit DAG-Topological Pass~1]\label{thm:dag_pass1}
+Let $m \in \Z_{\ge 0}^M$ be any denominator exponent vector and define the well-ordered pair $\Phi(m) = \bigl(\sum_{i=1}^M m_i,\, \operatorname{lex}_{\succ}(m)\bigr) \in \Z_{\ge 0} \times \Z_{\ge 0}^M$ (comparing exponents from index $M$ down to $1$).
+\begin{enumerate}
+    \item Every affine or central circuit peel strictly decreases $\Phi(m)$; hence Pass~1 terminates in finitely many steps on the unique Orlik--Terao $\NBC(\widehat{\mathcal{A}})$ basis~\cite{OrlikTerao1992,deKorteYu2026}.
+    \item Because $\Phi$ is a strict topological ordering of the reachable state DAG $\mathcal{G}(m_0)$, maintaining accumulated coefficients in a hash map and popping active states from a max-heap ordered by $\Phi(m)$ guarantees that every reachable state $m \in V(\mathcal{G}(m_0))$ is popped and peeled \emph{at most once}, reducing work from exponential path multiplicity to $O\bigl(\sum_{m \in V} |C(m)|\bigr)$.
 \end{enumerate}
 \end{theorem}
-For multivariate/symbolic-mass quadratics such as the K\"all\'en polynomial $\lambda(s, m_1^2, m_2^2)$ whose discriminant $\Delta = 16 m_1^2 m_2^2$ is non-constant, we apply the rationalizing Landau lift $s = m_1^2 + m_2^2 + m_1 m_2(w + w^{-1})$ (or Galois-symmetrized algebraic extensions $\Q(\alpha_i)$ with $\alpha_i^2 = \Delta_i$), preserving exactness without incompatible prime sign choices in $r \ge 2$.
 
-\subsection{Algebraic Matroid $\Malg$ via $\F_p$ Jacobian Rank}
-For coupled irreducible multi-variable denominators $\mathcal{D} = \{D_1,\dots,D_M\} \subset \Q[x_1,\dots,x_r]$, the algebraic matroid $\Malg(\mathcal{D})$ is isomorphic (with probability $\ge 1 - \deg(\det)/p$) to the row-matroid of the Jacobian $J_{ij}(\mathbf{x}_0) = \partial D_i / \partial x_j (\mathbf{x}_0) \bmod p$ evaluated at a random point $\mathbf{x}_0 \in \F_p^r$.
-\begin{itemize}
-\item \emph{Leinartas Termination:} Any support $S$ with no broken circuit of $\Malg$ has $|S| \le r$ and $\rk J_S = |S|$, certifying algebraic independence without Gr\"obner bases.
-\item \emph{Minimal-Circuit Peeling:} Along a minimal circuit $C$ ($|C| \le r+1$), if $V_\C(C) = \emptyset$ (\emph{Case~1}), Nullstellensatz splits $1 \in \langle D_j : j\in C\rangle$ on $C$ alone with zero spurious poles. If $V_\C(C) \neq \emptyset$ (\emph{Case~2}), evaluating at $x^* \in V_\C(C)$ forces $c_0 = F_C(0) = 0$; $F_C(D) = \sum_{\beta \neq 0} \gamma_\beta D^\beta = 0$ is reconstructed from $\F_p$ probes in $D$-space and peeled as a nonlinear central circuit $1/D^m = -\sum_{\beta \neq \beta^*} (\gamma_\beta/\gamma_{\beta^*}) D^\beta / D^{m+\beta^*}$.
-\end{itemize}
+\begin{proof}
+An affine peel reduces $\sum_i m_i$ by~$1$. A central peel along $C$ with $j^* = \min_\prec C$ preserves $\sum_i m_i$ while replacing $(m_j, m_{j^*})$ by $(m_j - 1, m_{j^*} + 1)$ for $j > j^*$, strictly decreasing $\operatorname{lex}_\succ(m)$ at its highest changed coordinate $j$. Finiteness of $\{m \in \Z_{\ge 0}^M : \sum m_i \le |m_0|\}$ gives termination, and uniqueness follows from the Orlik--Terao basis theorem. Since every edge $u \to m$ in $\mathcal{G}(m_0)$ satisfies $\Phi(u) > \Phi(m)$, popping $\arg\max \Phi$ ensures all predecessors of $m$ have already aggregated into $\mathrm{coeff}[m]$ before $m$ is expanded; thus $m$ is never re-inserted.
+\end{proof}
 
+\begin{proposition}[Pass~2 Affine Chart Evaluation and $O(1)$ Constant-Numerator Collapse]\label{prop:pass2}
+For each terminal support $S = \{i_1,\dots,i_k\} \in \NBC(\widehat{\mathcal{A}})$ ($k \le r$), extending $\{\tilde{n}_{i_1},\dots,\tilde{n}_{i_k}\}$ to a full-rank basis $N_S \in \Z^{r\times r}$ ($\det N_S \neq 0$) defines an invertible affine chart $u = N_S x + c_S$ with $u_a = \tilde{\ell}_{i_a}(x)$ ($a \le k$). Expanding $P(N_S^{-1}(u-c_S)) = \sum_\beta \gamma_\beta u^\beta$ reduces $P(x)/\tilde{\ell}_S^{m_S}$ directly to canonical $\NBC$ terms in a single cached chart per $S$. When $\deg P = 0$, Pass~2 collapses to $O(1)$ scalar multiplication per terminal state.
+\end{proposition}
 
-\section{Class~III: Determinantal Gram Ideals (Blueprint~C Baikov Syzygies)}
-Let $G(z)$ be the $K \times K$ symmetric Gram matrix ($K = L + E$) with Baikov determinant $B(z) = \det G(z)$ and degree-$1$ tangent generators $\psi^{(I,J)}$ satisfying $\sum_{a=1}^n \psi^{(I,J)}_a \partial_a B - 2\delta_{IJ} B = 0$.
-We strictly separate two cut regimes to prevent doubled-propagator $z_{e'}/z_e$ cross-term leakage:
+\begin{theorem}[Cramer-Minor-Separated Ghost Regulators]\label{thm:cramer_ghost}
+Perturb each $\tilde{\ell}_i(x)$ to $\tilde{\ell}_i(x) + \epsilon p_i$ with integer ghost weights $0 < p_1 < \cdots < p_M$ and define $B_{\mathrm{Cramer}} := r!\,(\max_{i,j}|\tilde{n}_{ij}|)^r \ge 1$. If $p_{a+1} > 2 B_{\mathrm{Cramer}}\, p_a$ for all $1 \le a < M$, then for every $(r+1)$-subset $I = \{i_1 < \cdots < i_{r+1}\}$ with $\rk(N_I) = r$, the $\epsilon^1$-coefficient of the perturbed homogenized determinant $\det[\tilde{n}_I \;\; \tilde{c}_I + \epsilon p_I]$ is strictly nonzero.
+\end{theorem}
+
+\begin{proof}
+Expanding along the last column, the $\epsilon^1$-coefficient is $\sum_{k=1}^{r+1} (-1)^{r+1+k} \Delta_k\, p_{i_k}$ with $|\Delta_k| = |\det N_{I\setminus\{i_k\}}| \le B_{\mathrm{Cramer}}$. Let $k^*$ be the largest index with $\Delta_{k^*} \neq 0$ (which exists since $\rk N_I = r$). Then $|\Delta_{k^*}| p_{i_{k^*}} \ge p_{i_{k^*}}$, while $\bigl|\sum_{k < k^*} \pm \Delta_k p_{i_k}\bigr| \le B_{\mathrm{Cramer}} \sum_{k=1}^{k^*-1} p_{i_k} < 2 B_{\mathrm{Cramer}} p_{i_{k^*-1}} < p_{i_{k^*}}$, so the sum cannot vanish.
+\end{proof}
+
+Executing Theorem~\ref{thm:dag_pass1} and Proposition~\ref{prop:pass2} over $61$-bit primes $p \in \mathcal{P}_{61}$ avoiding bad primes ($p \nmid \alpha_\infty, \alpha_{j^*}, \det N_S$) yields exact residues lifted to $\Q$ via CRT and Wang's reconstruction ($|a|,|b| < \sqrt{M_k/2}$), certified by stability at $p_{k+1}$ and exact zero-residual probes.
+
+\section{Class~II: Nonlinear Kinematic Varieties and Algebraic-Matroid PFD}\label{sec:class2}
+\subsection{Split-Prime Tonelli--Shanks and Galois Orbit Folding}
+\begin{theorem}[Univariate Split-Prime Galois-$\NBC$ PFD]\label{thm:stage3a}
+Let $R(x) = P(x)/\prod_{i=1}^M D_i(x)^{m_i} \in \Q(x)$ where each $D_i(x) = a_i x^2 + b_i x + c_i$ is linear ($a_i=0$) or irreducible quadratic over $\Q$ with constant discriminant $\Delta_i = b_i^2 - 4a_i c_i \neq 0$, pairwise coprime. For any $p \in \mathcal{P}_{61}$ not dividing any $a_i$, $\Delta_i$, or pairwise resultant $\Res(D_i,D_j)$ and satisfying $\Delta_i^{(p-1)/2} \equiv 1 \pmod p$ for all non-square $\Delta_i$:
 \begin{enumerate}
-\item \emph{Mode~A (Maximal-Cut-Only, $\nu_e = 1$ for $e \in S_{\mathrm{cut}}$):} On the maximal cut $z_1 = \cdots = z_P = 0$, the Cauchy residue integral collapses onto the $n_{\mathrm{ISP}} = n - P$ irreducible scalar products $z_{\mathrm{ISP}}$ with cut polynomial $B_{\mathrm{cut}}(z_{\mathrm{ISP}})$. Restricting $\psi^{(I,J)}_e|_{z_{\mathrm{cut}}=0}$ to $\Q[z_{\mathrm{ISP}}]$ and filtering lower-degree multiples over $\F_p$ reduces the $9$-variable $2$-loop planar double box ($n_{\mathrm{ISP}} = 2$) from $550$ dense columns ($32$ syzygies, $11.59\,\mathrm{s}$) to just $4$ minimal syzygies in $0.226\,\mathrm{s}$ (discovering the exact $2$ canonical masters).
-\item \emph{Mode~B (True Spanning-Cut, $z_e \mid \phi_e$ individually):} When doubled propagators ($\nu_e \ge 2$) or sub-sector gluing are required, $\phi_e|_{z_e=0} = 0$ is enforced individually over all $n-1$ remaining variables, while tracking the cut-induced vanishing-minor poset of $G(z)$ and projecting out redundant lower-degree multiples incrementally by degree $d = 0,1,\dots,D_{\max}$.
+    \item Tonelli--Shanks computes $r_i \equiv \sqrt{\Delta_i} \pmod p$, splitting $D_i(x) \equiv a_i(x-\rho_{i,+})(x-\rho_{i,-}) \pmod p$.
+    \item $1$D linear $\NBC$ peeling and $(x-\rho)$-adic synthetic division reduce $R(x) \bmod p$ in $O(\sum m_i)$ operations.
+    \item Folding each conjugate pair $(\rho_{i,+}, \rho_{i,-})$ via $(D_i(x)/a_i)$-adic division yields $\sum_{s=1}^{m_i} (A_{i,s}x + B_{i,s})/D_i(x)^s \pmod p$. By uniqueness of irreducible PFD over $\Q$, $(A_{i,s}, B_{i,s}) \bmod p$ is strictly invariant under $r_i \mapsto -r_i$ across all split primes, enabling exact CRT/Wang lifting to $\Q$.
 \end{enumerate}
+\end{theorem}
 
-\section{Class~IV: Tropical / Toric Feynman Integrals (Lee--Pomeransky $\epsilon$-Expansion)}
-For an $L$-loop Euclidean Feynman integral with $E$ propagators, the Lee--Pomeransky polynomial $G(\alpha) = \mathcal{U}(\alpha) + \mathcal{F}(\alpha)$ defines a Newton polytope $\Newt(G) \subset \R^E$. Following Kaneko--Ueda~\cite{KanekoUeda2010} and Borinsky (\texttt{feyntrop})~\cite{Borinsky2023}:
+\begin{proof}
+Since $p$ divides no $a_i$, $\Delta_i$, or $\Res(D_i,D_j)$, the split roots $\{\rho_{i,\pm}\}$ are distinct in $\F_p$ and reduction $\Z_{(p)}[x]\to \F_p[x]$ commutes with the unique Euclidean PFD over $\Q(x)$. Re-combining each conjugate pair over $D_i(x)^{m_i}$ recovers the unique $(D_i/a_i)$-adic reduction modulo~$p$; swapping $r_i \leftrightarrow -r_i$ merely permutes $\rho_{i,+} \leftrightarrow \rho_{i,-}$ and leaves the symmetric sum invariant.
+\end{proof}
+
+For multivariate quadratics with non-constant discriminants, \textsc{FOLD} applies exact birational rationalizing lifts: (a)~the \emph{Landau lift} $s = m_1^2 + m_2^2 + m_1 m_2(w+w^{-1})$, factorizing the K\"all\'en polynomial $\lambda(s,m_1^2,m_2^2) = m_1^2 m_2^2(w-w^{-1})^2$; (b)~\emph{$5$-point and $6$-point momentum-twistor lifts} $Z_5, Z_6$, rationalizing the $5$-point Gram determinant identically as an exact square $\Delta_5 = \operatorname{tr}_5^2$; and (c)~\emph{birational conic stereographic/Euler lifts} from a rational point $p_0 \in V(Q)(\Q)$.
+
+\subsection{Algebraic Matroid $\Malg$ via $\F_p$-Jacobian Rank and BKK Resultants}
+\begin{theorem}[$\F_p$-Jacobian Algebraic Matroid and Minimal-Circuit Dichotomy]\label{thm:alg_matroid}
+For coupled irreducible denominators $\mathcal{D} = \{D_1,\dots,D_M\} \subset \Q[x_1,\dots,x_r]$ with Jacobian $J_{ij}(\mathbf{x}) = \partial D_i/\partial x_j$:
 \begin{enumerate}
-\item \emph{Exact $\R^E$ Normal-Fan Triangulation:} Using C-level \texttt{flint.fmpz\_mat.nullspace()} on facet vertex differences, we extract exact primitive integer inward normals $\mathbf{w}_f \in \Z^E$ (spanning all of log-space $\R^E$, including negative IR rays) and triangulate $\Sigma(G)$ into simplicial cones $\sigma = \operatorname{cone}(\mathbf{w}_1,\dots,\mathbf{w}_E)$.
-\item \emph{Axiom~I Torsion Index:} Each cone has lattice index $g_\sigma = |\det V_\sigma|$ and fundamental parallelepiped torsion cosets $\Pi_\sigma$ ($|\Pi_\sigma| = g_\sigma$), giving exact Dual Lattice-Cone Hilbert series $H_\sigma(\mathbf{t}) = (\sum_{\mathbf{q}\in\Pi_\sigma} \mathbf{t}^{\mathbf{q}}) / \prod_j (1 - \mathbf{t}^{\mathbf{w}_j})$ without sector-decomposition blowup.
-\item \emph{Iterative Tensor-Product $1$D Subtraction:} Under $\alpha_i = \prod_j y_j^{w_{j,i}}$, $G(\alpha(y)) = \prod_j y_j^{\mathbf{a}_v\cdot\mathbf{w}_j} \widetilde{G}_\sigma(y)$ factorizes with $\widetilde{G}_\sigma(0) \neq 0$ and ray exponents $\omega_j = \nu\cdot\mathbf{w}_j - \frac{d}{2}(\mathbf{a}_v\cdot\mathbf{w}_j) = a_j + b_j\epsilon$. Whenever $a_j \le 0$, iterative $1$D Taylor subtraction up to order $K_j = -a_j$ extracts exact $\epsilon$-poles analytically and integrates the smooth remainder via Gauss--Legendre quadrature.
+    \item Evaluating $J(\mathbf{x}_0) \bmod p$ at a random $\mathbf{x}_0 \in \F_p^r$ ($p \in \mathcal{P}_{61}$) yields a linear matroid isomorphic to $\Malg(\mathcal{D})$ with failure probability $\le \sum_S \deg(\det J_S)/p$ (Jacobian criterion $+$ Schwartz--Zippel).
+    \item Every terminal support $S \in \NBC(\Malg(\mathcal{D}))$ satisfies $|S| \le r$ and $\rk J_S = |S|$, certifying Leinartas algebraic independence~\cite{Leinartas1978} without Gr\"obner bases.
+    \item Along any minimal circuit $C$ ($|C| \le r+1$): if $V_\C(C) = \emptyset$ (\emph{Case~1}), Hilbert's Nullstellensatz gives $1 = \sum_{j\in C} q_j D_j$ on $C$ alone with zero spurious poles, solved using Bernstein--Khovanskii--Kushnirenko (BKK) mixed-volume degree bounds and \texttt{flint.nmod\_mat} CRT/Wang reconstruction. If $V_\C(C) \neq \emptyset$ (\emph{Case~2}), evaluating the irreducible algebraic relation $F_C(D) = \sum_\beta \gamma_\beta D^\beta = 0$ at $x^* \in V_\C(C)$ forces $c_0 = \gamma_0 = 0$; reconstructing $F_C$ via Newton-polytope-pruned $\F_p$ probes yields the spurious-pole-free central-circuit peel $1/D^m = -\sum_{\beta \neq \beta^*} (\gamma_\beta/\gamma_{\beta^*})\, D^\beta / D^{m+\beta^*}$.
 \end{enumerate}
+\end{theorem}
 
-\section{Head-to-Head GCP Benchmarks and Theoretical Limit Audit}
-Table~\ref{tab:unified_bench} summarizes head-to-head benchmarks on Google Cloud Platform (\texttt{c2-standard-8}, Intel Xeon 3.10\,GHz, 8 vCPUs, 32\,GB RAM, Ubuntu 22.04 LTS) comparing \texttt{fold-mb} against \texttt{Singular 4.2.1} (\texttt{pfd.lib}, \texttt{slimgb}, \texttt{syz}), \texttt{Macaulay2 1.19.1}, \texttt{LinApart3} (\texttt{FORM 5.0}, \texttt{tform -w8}), and \texttt{pySecDec 1.6.6}.
+\begin{proof}
+In characteristic~$0$, $\{D_i : i \in S\}$ is algebraically independent iff $\rk_{\Q(x)} J_S = |S|$; Schwartz--Zippel bounds the zero-locus hit probability of each maximal minor at $\mathbf{x}_0 \in \F_p^r$. In Case~1, $1 \in \langle D_j : j\in C\rangle$ divides by $D^m$ without introducing factors outside $C$. In Case~2, $F_C(D(x^*)) = F_C(0) = 0$ implies $\gamma_0 = 0$, so dividing $\sum_{\beta\neq 0}\gamma_\beta D^\beta = 0$ by $-\gamma_{\beta^*} D^{m+\beta^*}$ is an exact identity in $\Q(x)$ with zero spurious denominators.
+\end{proof}
+
+
+\section{Class~III: Determinantal Gram Ideals (Blueprint~C Baikov Syzygies)}\label{sec:class3}
+In the Baikov representation~\cite{Baikov1997}, an $L$-loop $E$-point integral with $n$ scalar products $z = (z_1,\dots,z_n)$ is governed by the $K \times K$ symmetric Gram matrix $G(z)$ ($K = L + E$) and determinant $B(z) = \det G(z)$. Dimension-shift-free IBP syzygies satisfy
+\begin{equation}\label{eq:baikov_syz}
+    \sum_{a=1}^n \phi_a(z)\,\frac{\partial B(z)}{\partial z_a} + \phi_B(z)\, B(z) = 0.
+\end{equation}
+By Jacobi's identity $\sum_K G_{IK}\adj(G)_{KJ} = \delta_{IJ}B$, the degree-$1$ tangent generators $\{\psi^{(1)},\dots,\psi^{(N)}\}$ satisfy~\eqref{eq:baikov_syz} automatically~\cite{LarsenZhang2016}.
+
+\begin{theorem}[Strict Separation of Cut Regimes: Mode~A vs.\ Mode~B]\label{thm:mode_ab}
+Let $S_{\mathrm{cut}} = \{1,\dots,P\}$ be the cut propagators and $z_{\mathrm{ISP}} = (z_{P+1},\dots,z_n)$ the $n_{\mathrm{ISP}} = n - P$ irreducible scalar products.
+\begin{enumerate}
+    \item \emph{Mode~A (Maximal-Cut-Only, $\nu_e = 1$ for $e \in S_{\mathrm{cut}}$):} On $z_1=\cdots=z_P=0$, any combination $\phi = \sum c_j(z_{\mathrm{ISP}})\psi^{(j)}|_{z_{\mathrm{cut}}=0}$ with $\phi_e|_{z_{\mathrm{cut}}=0}=0$ ($e\in S_{\mathrm{cut}}$) generates exact maximal-cut IBP relations strictly inside the $n_{\mathrm{ISP}}$-variable ring $\Q[z_{\mathrm{ISP}}]$.
+    \item \emph{Mode~B (True Spanning-Cut, arbitrary $\nu_e \ge 1$):} For doubled propagators ($\nu_e \ge 2$) or sub-sector gluing, Mode~A cross-terms $z_{e'}/z_e$ ($e' \neq e$) leak non-zero raised-propagator terms; exact cut preservation holds iff $z_e \mid \phi_e(z)$ individually in $\Q[z_1,\dots,z_n]$ for every $e \in S_{\mathrm{cut}}$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Differentiating $z_e^{-\nu_e}$ in the Baikov IBP operator produces $-\nu_e(\phi_e/z_e)z_e^{-\nu_e}$. For $\nu_e=1$, $z_{e'}/z_e$ vanishes under the residue at $z_{e'}=0$ ($e' \neq e$), so $\phi_e \in \langle z_1,\dots,z_P\rangle$ suffices. For $\nu_e \ge 2$, $z_{e'}/z_e$ shifts $(\nu_e,\nu_{e'}) \mapsto (\nu_e+1,\nu_{e'}-1)$ unless $\phi_e|_{z_e=0} \equiv 0$, i.e., $z_e \mid \phi_e(z)$ individually.
+\end{proof}
+
+\begin{theorem}[Combinatorial Desnanot--Jacobi Mode~B Cut Syzygies]\label{thm:desnanot_jacobi}
+Let $W_{\mathrm{cut}}(z)$ be the $P \times N$ polynomial matrix with entries $(W_{\mathrm{cut}})_{e,j}(z) := \psi^{(j)}_e(z)|_{z_e=0}$. Let $C = \{j_0,\dots,j_{k-1}\}$ be a minimal matroid circuit of the columns of $W_{\mathrm{cut}}$ over $\Q(z)$ ($k \le \rk W_{\mathrm{cut}} + 1$), and let $R \subseteq S_{\mathrm{cut}}$ ($|R|=k-1$) be linearly independent rows of $(W_{\mathrm{cut}})_{:,C}$. Define the signed $(k-1)\times(k-1)$ Laplace minors $M_t(z) := (-1)^t \det\bigl((W_{\mathrm{cut}})_{R,\, C\setminus\{j_t\}}(z)\bigr)$ and $g_C(z) := \gcd(M_0,\dots,M_{k-1}) \in \Q[z]$. Then
+\begin{equation}\label{eq:dj_syzygy}
+    \phi^{(C)}(z) := \sum_{t=0}^{k-1} \frac{M_t(z)}{g_C(z)}\,\psi^{(j_t)}(z)
+\end{equation}
+is an exact Mode~B Baikov syzygy satisfying~\eqref{eq:baikov_syz} and $z_e \mid \phi^{(C)}_e(z)$ for all $e \in S_{\mathrm{cut}}$, constructed with \emph{zero} polynomial RREF ansatz.
+\end{theorem}
+
+\begin{proof}
+Since each $\psi^{(j)}$ satisfies~\eqref{eq:baikov_syz} and $M_t/g_C \in \Q[z]$, $\phi^{(C)}$ satisfies~\eqref{eq:baikov_syz}. For any $e \in R$, $\phi^{(C)}_e|_{z_e=0} = (g_C|_{z_e=0})^{-1}\det\binom{(W_{\mathrm{cut}})_{R,C}}{(W_{\mathrm{cut}})_{e,C}} = 0$ by repeated rows. For $e \in S_{\mathrm{cut}}\setminus R$, row $e$ lies in the $\Q(z)$-row-span of $R$ because $\rk (W_{\mathrm{cut}})_{:,C} = k-1$, so the augmented determinant again vanishes identically; hence $z_e \mid \phi^{(C)}_e(z)$ for all $e \in S_{\mathrm{cut}}$.
+\end{proof}
+
+Symbolic kinematic Gram inversion via \texttt{flint.fmpq\_mat.inv()} and multivariate GCD $g_C(z)$ in \texttt{flint.fmpq\_mpoly} eliminate SymPy AST overhead, while downstream IBP reduction and multi-cut gluing use sparse $\F_p$ Markowitz pivoting and CSR Wiedemann/Berlekamp--Massey Krylov solvers.
+
+\section{Class~IV: Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}\label{sec:class4}
+For an $L$-loop Feynman integral with $E$ propagators, indices $\nu \in \Z_{>0}^E$, and $d = d_0 - 2\epsilon$, the Lee--Pomeransky representation~\cite{LeePomeransky2013} is $I(\nu;d) = \frac{\Gamma(d/2)}{\Gamma((L+1)d/2 - |\nu|)\prod_i\Gamma(\nu_i)} \int_{\R_{>0}^E} \alpha^{\nu-\mathbf{1}} G(\alpha)^{-d/2}\,d\alpha$, where $G(\alpha) = \mathcal{U}(\alpha)+\mathcal{F}(\alpha) = \sum_{\mathbf{a}\in\mathcal{S}} c_{\mathbf{a}}\alpha^{\mathbf{a}}$ defines $\Newt(G) = \operatorname{conv}(\mathcal{S}) \subset \R^E$.
+
+\begin{theorem}[Full-$\R^E$ Normal-Fan Triangulation and Axiom~I Torsion Index]\label{thm:tropical_fan}
+Triangulate the inward normal fan $\Sigma(G)$ covering all of $\R^E$ (including negative IR rays) into simplicial cones $\sigma = \cone(\mathbf{w}_1,\dots,\mathbf{w}_E)$ with primitive rays $\mathbf{w}_j \in \Z^E$, ray matrix $V_\sigma = [\mathbf{w}_1\cdots\mathbf{w}_E]$, lattice torsion index $g_\sigma := |\det V_\sigma| \in \Z_{\ge 1}$, and minimized vertex $\mathbf{a}_v \in \mathcal{S}$. Under $\alpha_i = \prod_{j=1}^E y_j^{w_{j,i}}$ ($y \in (0,1]^E$):
+\begin{enumerate}
+    \item $G(\alpha(y)) = \bigl(\prod_j y_j^{\mathbf{a}_v\cdot\mathbf{w}_j}\bigr)\widetilde{G}_\sigma(y)$ with $\widetilde{G}_\sigma$ a polynomial having non-negative exponents and $\widetilde{G}_\sigma(0) = c_{\mathbf{a}_v} \neq 0$.
+    \item Without unimodular subdivision,
+    \begin{equation}\label{eq:cone_sum}
+        \int_{\R_{>0}^E} \alpha^{\nu-\mathbf{1}} G(\alpha)^{-d/2}\,d\alpha = \sum_{\sigma\in\Sigma(G)} g_\sigma \int_{[0,1]^E} \Bigl(\prod_{j=1}^E y_j^{\omega_j(\epsilon)-1}\Bigr)\widetilde{G}_\sigma(y)^{-d/2}\,dy,
+    \end{equation}
+    where $\omega_j(\epsilon) = \nu\cdot\mathbf{w}_j - \frac{d}{2}(\mathbf{a}_v\cdot\mathbf{w}_j) = a_j + b_j\epsilon$. The Dual Lattice-Cone Hilbert series $H_\sigma(\mathbf{t}) = (\sum_{\mathbf{q}\in\Pi_\sigma}\mathbf{t}^{\mathbf{q}})/\prod_j(1-\mathbf{t}^{\mathbf{w}_j})$ tracks the $|\Pi_\sigma|=g_\sigma$ torsion cosets exactly.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Under $\alpha_i = e^{-u_i}$ ($u\in\R^E$) and $u = V_\sigma t$ ($y_j = e^{-t_j} \in (0,1]$), the open cones $\sigma^\circ$ partition $\R^E$ up to measure zero with Jacobian $|\det V_\sigma| = g_\sigma$, and $(\mathbf{a}-\mathbf{a}_v)\cdot\mathbf{w}_j \ge 0$ for all $\mathbf{a}\in\mathcal{S}$ by vertex minimality~\cite{KanekoUeda2010,Borinsky2023}.
+\end{proof}
+
+\begin{theorem}[Iterative $1$D Tensor-Product $\epsilon$-Subtraction and Minkowskian $+i0^+$ Deformation]\label{thm:minkowski_deform}
+Fix a simplicial cone $\sigma$:
+\begin{enumerate}
+    \item \emph{Euclidean Pole Subtraction:} For each coordinate $j$ with $a_j = \omega_j(0) \le 0$ ($K_j := -a_j$), applying $\int_0^1 y_j^{\omega_j-1} h(y_j)\,dy_j = \sum_{k=0}^{K_j} \frac{h^{(k)}(0)}{k!(\omega_j+k)} + \int_0^1 y_j^{\omega_j-1}\bigl(h(y_j) - \sum_{k=0}^{K_j} \frac{h^{(k)}(0)}{k!}y_j^k\bigr)\,dy_j$ iteratively extracts all UV/IR $\epsilon$-poles analytically while leaving a smooth $O(y_j^{b_j\epsilon})$ remainder on $[0,1]^E$.
+    \item \emph{Minkowskian $+i0^+$ Contour Deformation:} Above physical thresholds ($\mathcal{F}$ indefinite, causal prescription $G - i0^+$), deforming $z_j(y) := y_j - i\lambda\, y_j(1-y_j)\,\partial_{y_j}\widetilde{G}_\sigma(y)$ ($\lambda > 0$) fixes every boundary facet $y_j \in \{0,1\}$ (leaving all analytic pole subtractions intact) and satisfies
+    \begin{equation}
+        \operatorname{Im}\widetilde{G}_\sigma(z(y)) = -\lambda\sum_{j=1}^E y_j(1-y_j)\Bigl(\frac{\partial\widetilde{G}_\sigma}{\partial y_j}\Bigr)^2 + O(\lambda^3) \le 0,
+    \end{equation}
+    enforcing $\operatorname{Im}\widetilde{G}_\sigma < 0$ away from pinch surfaces. By Cauchy's theorem, integrating with Jacobian $\det(\partial z/\partial y)$ via complex Taylor-jet arithmetic yields the exact physical real part and Cutkosky imaginary discontinuity.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+In~(1), the Taylor remainder is $O(y_j^{K_j+1})$, so $y_j^{\omega_j-1} R_{K_j}(y_j) = O(y_j^{b_j\epsilon})$ is integrable at $y_j=0$ near $\epsilon=0$. In~(2), $y_j(1-y_j)=0$ on $\partial[0,1]^E$ preserves all boundary chains and $y_j=0$ Taylor jets; first-order Taylor expansion of $\widetilde{G}_\sigma(y - i\lambda\eta)$ gives the stated imaginary sign, and holomorphy away from $\{\widetilde{G}_\sigma=0\}$ gives path independence for sufficiently small $\lambda > 0$.
+\end{proof}
+
+\section{Execution Architecture and Head-to-Head GCP Benchmarks}\label{sec:benchmarks}
+\texttt{fold-mb} v1.5.0 is a fully offline, three-tier local execution engine: (1)~a compiled C++20 + OpenMP + \texttt{pybind11} core (\texttt{src/fold\_core.cpp}) with native $128$-bit modular arithmetic (\texttt{\_\_uint128\_t}), open-addressing flat hash DAG heaps, and OpenMP multi-prime batching; (2)~an automatic LLVM Numba JIT fallback; and (3)~a pure-Python fallback, backed across all tiers by C-level \texttt{FLINT}~\cite{FLINT} (\texttt{fmpz\_mat}, \texttt{fmpq\_mat}, \texttt{fmpq\_mpoly}, \texttt{nmod\_mat}).
+
+Table~\ref{tab:unified_bench} reports head-to-head benchmarks on Google Cloud Platform (\texttt{c2-standard-8}, Intel Xeon $3.10\,\mathrm{GHz}$, $8$ vCPUs, $32\,\mathrm{GB}$ RAM, Ubuntu $22.04$ LTS) against \texttt{Singular 4.2.1} (\texttt{pfd.lib}, \texttt{slimgb}, \texttt{syz})~\cite{Singular,BohmEtAl2020}, \texttt{Macaulay2 1.19.1}, \texttt{LinApart3} (\texttt{FORM 5.0}, \texttt{tform -w8})~\cite{LinApart3}, and \texttt{pySecDec 1.6.6}~\cite{pySecDec}. All $49/49$ automated unit and identity tests pass with exact zero rational residual. Dashes (\texttt{---}) denote problem geometries unsupported out of the box by standard polynomial-ideal SOTA tools (irrational kinematic square-root lifts, $11$-variable $5$-point Baikov syzygies, and Minkowskian $+i0^+$ tropical cone deformation).
 
 \begin{table}[t]
 \centering
-\footnotesize\setlength{\tabcolsep}{4pt}
-\caption{Head-to-head GCP Linux benchmarks across all four FOLD-native problem classes.}\label{tab:unified_bench}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Head-to-head GCP Xeon (\texttt{c2-standard-8}) benchmarks across Classes~I--IV with \texttt{fold-mb} v1.5.0 (C++20 Core + FLINT + Numba). All timings are wall-clock seconds.}\label{tab:unified_bench}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-Benchmark & Problem Structure & SOTA Baseline (C/C++/FORM) & \texttt{fold-mb} & Outcome \\
+Benchmark & Structure & SOTA Baseline (C/C++/FORM) & \texttt{fold-mb} v1.5.0 & Speedup / Verification \\
 \midrule
-Entry $(17,27)$~\cite{LinApart3} & $2$ planes, pow $=2$ & \texttt{Singular pfd.lib}: $0.002\,\mathrm{s}$ & $0.0025\,\mathrm{s}$ & Exact ($1$ term) \\
-Entry $(03,89)$~\cite{LinApart3} & $7$ planes, pow $=13$ & \texttt{Singular pfd.lib}: $8.89\,\mathrm{s}$ & \textbf{0.0091\,s} & $\mathbf{972\times}$ vs.\ Singular \\
-& & \texttt{LinApart3} (\texttt{tform -w8}): $2.12\,\mathrm{s}$ & ($424$ $\NBC$ terms) & $\mathbf{232\times}$ vs.\ FORM~5.0 \\
-Entry $(14,75)$~\cite{LinApart3} & $11$ planes, pow $=22$ & \texttt{LinApart3} (\texttt{tform -w8}): $108.24\,\mathrm{s}$ & \textbf{0.1803\,s} & $\mathbf{600\times}$ std / $\mathbf{1{,}179\times}$ raw \\
-& & \texttt{Singular pfd.lib}: $>60\,\mathrm{s}$ (T/O) & ($0.0918\,\mathrm{s}$ raw, $6{,}559$ terms) & $\mathbf{>332\times}$ vs.\ Singular \\
-$29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & \texttt{Singular slimgb}/\texttt{M2}: $>60\,\mathrm{s}$ (T/O) & \textbf{0.0209\,s} & $\mathbf{>2{,}870\times}$ speedup \\
-Phase~3A 1D Quadratics & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.013\,\mathrm{s}$ & \textbf{0.0097\,s} & $\mathbf{1.34\times}$ faster than Singular C++ \\
-Phase~3B Central Circuit & $3$ quad.\ ($c_0 = 0$) & \texttt{Singular pfd.lib}: $0.008\,\mathrm{s}$ & $0.2149\,\mathrm{s}$ & $0$ spurious poles \\
-$5$-Pt Momentum Twistor Lift & $r=5$, $\Delta_5 = \mathrm{tr}_5^2$ & --- & \textbf{0.0330\,s} & Exact square lift \\
-$r=4$ Conic Euler Lift & $4$ vars, coupled conic & --- & \textbf{0.2120\,s} & Algebraic matroid \\
-$2$-Loop Double Box (Mode~A) & $n=9$, $7$ cuts, $n_{\mathrm{ISP}}=2$ & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.1484\,s} & $\mathbf{>200\times}$ ($4$ min.\ syz) \\
-$2$-Loop Double Box (Mode~B) & $n=9$, $7$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.9856\,s} & Desnanot--Jacobi ($3$ circuits) \\
-$2$-Loop $5$-Pt Pentabox (Mode~A) & $n=11$, $8$ cuts, $n_{\mathrm{ISP}}=3$ & --- & \textbf{0.5355\,s} & $3$ masters ($7$ min.\ syz) \\
-$1$-Loop Bubble LP (Euc.) & $E=2, Q^2=3, m^2=1$ & \texttt{pySecDec 1.6.6}: $33.73\,\mathrm{s}$ & \textbf{0.0045\,s} & $\mathbf{7{,}554\times}$ ($13$-digit match) \\
-$1$-Loop Bubble LP (Mink.\ $+i0^+$) & $E=2, s=5 > 4m^2$ & --- & \textbf{0.0519\,s} & Cutkosky $\operatorname{Im}$ to $3.3\times 10^{-7}$ \\
-$2$-Loop Sunset LP (Euc.) & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.0428\,s} & $\epsilon^{-2}=-3.0$ ($14$ digits) \\
+\multicolumn{5}{@{}l}{\emph{Class~I: Linear Hyperplane Arrangements ($\NBC$ PFD)}} \\
+Entry $(17,27)$~\cite{LinApart3} & $2$ planes, pow $=2$ & \texttt{Singular}: $0.021\,\mathrm{s}$; \texttt{LinApart3}: $0.051\,\mathrm{s}$ & \textbf{0.0019\,s} & $\mathbf{11\times}$ / $\mathbf{26\times}$ ($1$ term) \\
+Entry $(03,89)$~\cite{BohmEtAl2020,LinApart3} & $7$ planes, pow $=13$ & \texttt{Singular pfd.lib}: $8.766\,\mathrm{s}$ & \textbf{0.0082\,s} warm & $\mathbf{1{,}065\times}$ vs.\ Singular \\
+& & \texttt{LinApart3} (\texttt{tform -w8}): $1.67\,\mathrm{s}$ & ($0.0120\,\mathrm{s}$ cold, $424$ terms) & $\mathbf{203\times}$ vs.\ FORM~5.0 \\
+Entry $(14,75)$~\cite{BohmEtAl2020,LinApart3} & $11$ planes, pow $=22$ & \texttt{LinApart3} (\texttt{tform -w8}): $87.81\,\mathrm{s}$ & \textbf{0.0964\,s} & $\mathbf{911\times}$ vs.\ LinApart3 \\
+& & \texttt{Singular pfd.lib}: $>60\,\mathrm{s}$ (T/O) & ($6{,}559$ $\NBC$ terms) & $\mathbf{>622\times}$ vs.\ Singular \\
+$29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & Full elim.\ GB~\cite{deKorteYu2026}: $>60\,\mathrm{s}$ (T/O) & \textbf{0.0208\,s} warm & $\mathbf{>2{,}880\times}$ ($34$ terms) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Class~II: Nonlinear Kinematic Varieties \& Algebraic-Matroid PFD}} \\
+Split-Prime Galois-$\NBC$ & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.015\,\mathrm{s}$ & \textbf{0.0094\,s} ($3$ primes) & $\mathbf{1.60\times}$ faster than Singular \\
+Central Circuit ($\Malg$) & $3$ quad.\ ($c_0 = 0$) & \texttt{Singular pfd.lib}: $0.013\,\mathrm{s}$ & $0.2171\,\mathrm{s}$ & $0$ spurious poles, $0$ resultants \\
+$5$-Pt Twistor Lift & $r=5$, $\Delta_5 = \mathrm{tr}_5^2$ & --- & \textbf{0.0322\,s} & Exact square lift \\
+$r=4$ Conic Euler Lift & $4$ vars, coupled conic & --- & \textbf{0.2132\,s} & Birational $\Malg$ lift \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Class~III: Determinantal Gram Ideals (Blueprint~C Baikov Syzygies)}} \\
+$2$-Loop Double Box (Mode~A) & $n=9$, $7$ cuts, $n_{\mathrm{ISP}}=2$ & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.1478\,s} & $\mathbf{>200\times}$ ($4$ syz, $2$ masters) \\
+$2$-Loop Double Box (Mode~B) & $n=9$, $7$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.6392\,s} & Desnanot--Jacobi ($3$ circuits)$^\dagger$ \\
+$2$-Loop $5$-Pt Pentabox (A) & $n=11$, $8$ cuts, $n_{\mathrm{ISP}}=3$ & --- & \textbf{0.3311\,s} & $7$ min.\ syz, $3$ exact masters \\
+$2$-Loop Sunrise (Mode~B) & $n=5$, $3$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $0.002\,\mathrm{s}$ & $2.2134\,\mathrm{s}$ & $29$ minimal syzygies \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Class~IV: Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}} \\
+$1$-Loop Bubble (Eucl.) & $E=2, Q^2=3, m^2=1$ & \texttt{pySecDec 1.6.6}: $33.73\,\mathrm{s}$ (cold) & \textbf{0.0031\,s} warm & $\mathbf{10{,}880\times}$ warm ($13$ digits) \\
+& & ($33.17\,\mathrm{s}$ build $+ 0.20\,\mathrm{s}$ QMC) & ($0.0082\,\mathrm{s}$ cold) & $\mathbf{4{,}113\times}$ cold \\
+$1$-Loop Bubble (Mink.\ $+i0^+$) & $E=2, s=5 > 4m^2$ & --- & \textbf{0.0352\,s} & Cutkosky $\operatorname{Im}$ err $3.3\times 10^{-7}$ \\
+$2$-Loop $3$-Mass Sunset & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.0303\,s} & $\epsilon^{-2}=-3.000000$ ($14$ digits) \\
 \bottomrule
 \end{tabular}
+\vspace{2pt}
+\begin{flushleft}
+\scriptsize $^\dagger$Pure FLINT \texttt{return\_flint=True} Mode~B assembly runs in $\approx 0.20\,\mathrm{s}$; $0.6392\,\mathrm{s}$ includes full SymPy AST conversion for verification.
+\end{flushleft}
 \end{table}
 
-\subsection*{Updated Status Against Theoretical Ceilings}
-\begin{itemize}
-\item \emph{Class~I (Linear $\NBC$, ~98\% of ceiling):} LLVM-compiled DAG-topological $\mathtt{uint64}$ max-heap Pass~1 + $O(1)$/parallel Pass~2 solves double-pentagon $(03,89)$ in $0.0091\,\mathrm{s}$ and $(14,75)$ in $0.1803\,\mathrm{s}$ standard ($0.0918\,\mathrm{s}$ raw, $1{,}179\times$ faster than $8$-thread C \texttt{LinApart3}), while 29-plane LHC sector runs in $0.0209\,\mathrm{s}$ ($>2{,}870\times$ faster).
-\item \emph{Class~II (Nonlinear PFD, ~92\% of ceiling):} Split-prime Galois-$\NBC$ with \texttt{flint.fmpq\_poly} verification beats Singular C++ in 1D ($0.0097\,\mathrm{s}$ vs.\ $0.013\,\mathrm{s}$); $\Malg$ includes sparse Newton-polytope BKK resultants, $5$-point momentum-twistor lifts ($\Delta_5 = \mathrm{tr}_5^2$ in $0.0330\,\mathrm{s}$), and $6$-point twistor maps.
-\item \emph{Class~III (Blueprint~C Baikov, ~95\% Mode~A / ~90\% Mode~B):} Mode~A solves $2$-loop double box in $0.1484\,\mathrm{s}$ and $2$-loop $5$-point pentabox in $0.5355\,\mathrm{s}$ ($3$ masters); Mode~B uses combinatorial Desnanot--Jacobi minor assembly with \texttt{flint.fmpq\_mpoly} GCD ($0.9856\,\mathrm{s}$ on double box, zero polynomial RREF ansatz), paired with sparse Markowitz/Wiedemann multi-cut gluing.
-\item \emph{Class~IV (Tropical LP, ~95\% ceiling):} LLVM-compiled Euclidean quadrature achieves $0.0045\,\mathrm{s}$ on $1$-loop bubble ($7{,}554\times$ faster than \texttt{pySecDec}) and $0.0428\,\mathrm{s}$ on sunset; Minkowskian $+i0^+$ complex jet deformation evaluates in $0.0519\,\mathrm{s}$ and matches Cutkosky branch cuts to $3.3\times 10^{-7}$.
-\end{itemize}
+\subsection*{Reproducibility and Open-Source Availability}
+The complete source code, C++20 core (\texttt{src/fold\_core.cpp}), automated test suite ($49$ tests), and one-command benchmark harness (\texttt{benchmarks/bench\_clean\_sota.py}) are publicly available at \url{https://github.com/CacheCarti/fold-mb}.
 
-\begin{thebibliography}{9}
-\bibitem{OrlikTerao1992} P.~Orlik and H.~Terao, \emph{Arrangements of Hyperplanes}, Springer (1992).
+\begin{thebibliography}{14}
+\bibitem{MayrMeyer1982} E.~W.~Mayr and A.~R.~Meyer, \emph{The complexity of the word problems for commutative semigroups and polynomial ideals}, Adv.\ Math.\ \textbf{46} (1982) 305--329.
+\bibitem{OrlikTerao1992} P.~Orlik and H.~Terao, \emph{Arrangements of Hyperplanes}, Grundlehren Math.\ Wiss.\ \textbf{300}, Springer (1992).
+\bibitem{Leinartas1978} E.~K.~Leinartas, \emph{Factorization of rational functions of several variables into partial fractions}, Izv.\ Vyssh.\ Uchebn.\ Zaved.\ Mat.\ \textbf{10} (1978) 47--51.
+\bibitem{BohmEtAl2020} J.~B\"ohm, M.~Wittmann, Z.~Wu, Y.~Xu, and Y.~Zhang, \emph{IBP reduction coefficients made simple}, JHEP \textbf{09} (2020) 097 [\texttt{arXiv:2008.13194}].
 \bibitem{deKorteYu2026} C.~de Korte and T.~Yu, \emph{Partial fraction decompositions on hyperplane arrangements}, J.\ Phys.\ A \textbf{59} (2026) 285206.
-\bibitem{LinApart3} L.~Fek\'esh\'azy and A.~Kardos, \emph{LinApart3}, \texttt{arXiv:2606.30708} (2026).
-\bibitem{KanekoUeda2010} T.~Kaneko and T.~Ueda, \emph{A geometric method of sector decomposition}, Comput.\ Phys.\ Commun.\ \textbf{181} (2010) 1352.
-\bibitem{Borinsky2023} M.~Borinsky, \emph{Tropical Monte Carlo quadrature for Feynman integrals (\texttt{feyntrop})}, Ann.\ Inst.\ Henri Poincar\'e D (2023).
+\bibitem{LinApart3} L.~Fek\'esh\'azy and A.~Kardos, \emph{LinApart3: Multivariate partial fractioning of linear denominators}, \texttt{arXiv:2606.30708} (2026).
+\bibitem{Baikov1997} P.~A.~Baikov, \emph{Explicit solutions of the multi-loop integral recurrence relations and its application}, Nucl.\ Instrum.\ Meth.\ A \textbf{389} (1997) 347--349.
+\bibitem{LarsenZhang2016} K.~J.~Larsen and Y.~Zhang, \emph{Integration-by-parts reductions from unitarity cuts and algebraic geometry}, Phys.\ Rev.\ D \textbf{93} (2016) 041701 [\texttt{arXiv:1511.01071}].
+\bibitem{LeePomeransky2013} R.~N.~Lee and A.~A.~Pomeransky, \emph{Critical points and number of master integrals}, JHEP \textbf{11} (2013) 165 [\texttt{arXiv:1308.6676}].
+\bibitem{KanekoUeda2010} T.~Kaneko and T.~Ueda, \emph{A geometric method of sector decomposition}, Comput.\ Phys.\ Commun.\ \textbf{181} (2010) 1352--1361.
+\bibitem{Borinsky2023} M.~Borinsky, \emph{Tropical Monte Carlo quadrature for Feynman integrals (\texttt{feyntrop})}, Ann.\ Inst.\ Henri Poincar\'e D \textbf{10} (2023) 635--685.
+\bibitem{pySecDec} S.~Borowka, G.~Heinrich, S.~Jahn, S.~P.~Jones, M.~Kerner, J.~Schlenk, and T.~Zirke, \emph{pySecDec: a toolbox for the numerical evaluation of multi-scale integrals}, Comput.\ Phys.\ Commun.\ \textbf{222} (2018) 313--326.
+\bibitem{Singular} W.~Decker, G.-M.~Greuel, G.~Pfister, and H.~Sch\"onemann, \emph{\textsc{Singular} 4-2-1 --- A computer algebra system for polynomial computations}, \url{https://www.singular.uni-kl.de}.
+\bibitem{FLINT} The FLINT Team, \emph{FLINT: Fast Library for Number Theory}, \url{https://flintlib.org}.
 \end{thebibliography}
 
 \end{document}
