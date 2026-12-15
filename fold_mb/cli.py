@@ -40,8 +40,12 @@ def main(argv=None):
     return 0
 
   if args.cmd == "bench":
-    from benchmarks.compare_sota import run_sota_comparison
-    run_sota_comparison()
+    try:
+      from benchmarks.reproduce_benchmarks import run_reproduction_suite
+      run_reproduction_suite()
+    except ImportError:
+      from .benchmarks_embedded import run_reproduction_suite
+      run_reproduction_suite()
     return 0
 
   if args.cmd == "pfd":

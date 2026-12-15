@@ -8,9 +8,30 @@ version = "1.5.0"
 description = "Gröbner-free algebraic & multi-loop Feynman integral reduction (linear, nonlinear/algebraic-matroid, Baikov syzygies, toric/tropical) via Finite Orbit-Lattice Decomposition"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
     {name = "Manish Kumbham", email = "mk9654@stern.nyu.edu"}
+]
+keywords = [
+    "feynman-integrals",
+    "quantum-field-theory",
+    "partial-fraction-decomposition",
+    "hyperplane-arrangements",
+    "matroid-nbc",
+    "baikov-representation",
+    "integration-by-parts",
+    "tropical-geometry",
+    "computer-algebra",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
     "sympy>=1.14",
@@ -21,6 +42,11 @@ dependencies = [
 [project.optional-dependencies]
 fast = ["python-flint>=0.9", "numba>=0.58"]
 dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/CacheCarti/fold-mb"
+Repository = "https://github.com/CacheCarti/fold-mb.git"
+Issues = "https://github.com/CacheCarti/fold-mb/issues"
 
 [project.scripts]
 fold-mb = "fold_mb.cli:main"
