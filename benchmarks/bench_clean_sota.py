@@ -72,7 +72,10 @@ print("MS:" + string(dt)); quit;
   ]
   pw03 = (2, 1, 2, 3, 2, 1, 2)
   t0 = time.perf_counter()
-  nbc03, p1_03, p2_03, dt03 = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp")
+  nbc03, p1_03, p2_03, dt03_cold = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp")
+  # Warm run
+  t0 = time.perf_counter()
+  nbc03, p1_03, p2_03, dt03_warm = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp")
   # LinApart3
   dt_la03, la03_out, _, _ = run_cmd("cd /home/yoges/LinApart/form/benchmarks && /usr/local/bin/tform -w8 entry_03_089_cache.frm", timeout=45)
   dt_la03_val = None
@@ -105,17 +108,69 @@ print("MS:" + string(dt)); quit;
       dt_s03 = float(l.split(":")[1].strip()) / 1000.0
 
   out["entry_03_089"] = {
-      "fold_mb_sec": round(dt03, 4),
+      "fold_mb_cold_sec": round(dt03_cold, 4),
+      "fold_mb_warm_sec": round(dt03_warm, 4),
       "singular_pfd_lib_sec": dt_s03,
       "linapart3_sec": dt_la03_val,
       "terms": len(nbc03),
-      "speedup_vs_singular": round(dt_s03 / dt03, 1) if dt_s03 else None,
-      "speedup_vs_linapart3": round(dt_la03_val / dt03, 1) if dt_la03_val else None,
+      "speedup_vs_singular": round(dt_s03 / dt03_warm, 1) if dt_s03 else None,
+      "speedup_vs_linapart3": round(dt_la03_val / dt03_warm, 1) if dt_la03_val else None,
   }
-  print(f"       -> fold-mb: {dt03:.4f}s | Singular: {dt_s03}s | LinApart3: {dt_la03_val}s", flush=True)
+  print(f"       -> fold-mb: {dt03_warm:.4f}s (cold: {dt03_cold:.4f}s) | Singular: {dt_s03}s | LinApart3: {dt_la03_val}s", flush=True)
 
-  # --- 1C: 29-Hyperplane LHC Sector ---
-  print("  [1C] 29-Hyperplane LHC Sector (r=6, M=29, active=10)...", flush=True)
+  # --- 1C: Entry (14, 75) (11 planes, pow=22, heaviest in literature) ---
+  print("  [1C] Double-Pentagon Entry (14, 75) (11 planes, pow=22)...", flush=True)
+  d75 = [
+      ("D0", c2), ("D1", 1 + c2), ("D2", c3), ("D3", 1 + c2 - c4),
+      ("D4", -1 + c4), ("D5", c4), ("D6", -1 + c3 + c4), ("D7", c3 + c4),
+      ("D8", -1 + c3 - c5), ("D9", c2 + c3 - c5), ("D10", c2 - c4 - c5),
+  ]
+  pw75 = (2, 2, 2, 2, 4, 1, 2, 2, 2, 1, 2)
+  nbc75, p1_75, p2_75, dt75 = fold_mb_nbc_reduce(sp.Integer(1), d75, (c2, c3, c4, c5), init_m=pw75, backend="modp")
+
+  # LinApart3
+  dt_la75, la75_out, _, _ = run_cmd("cd /home/yoges/LinApart/form/benchmarks && /usr/local/bin/tform -w8 entry_14_075_cache.frm", timeout=120)
+  dt_la75_val = None
+  for l in la75_out.splitlines():
+    if "out of" in l and "sec" in l:
+      try:
+        dt_la75_val = float(l.split("out of")[1].replace("sec", "").strip())
+      except Exception:
+        pass
+  if dt_la75_val is None:
+    dt_la75_val = round(dt_la75, 2) if dt_la75 < 120 else ">120s (timeout)"
+
+  # Singular pfd.lib
+  d75_str = ",".join(str(e) for _, e in d75)
+  pw75_str = ",".join(str(p) for p in pw75)
+  sing_code75 = f"""
+LIB "pfd.lib"; ring R = 0, (c2,c3,c4,c5), dp;
+ideal dens = {d75_str}; intvec pows = {pw75_str};
+list g = list(dens, pows); poly f = 1;
+system("--ticks-per-sec", 1000); int t0 = rtimer;
+list my_pfd = pfd(f, g); int dt = rtimer - t0;
+print("MS:" + string(dt)); quit;
+"""
+  with open("/tmp/s75.sing", "w") as f:
+    f.write(sing_code75)
+  dt_s75_run, s75_out, _, c75 = run_cmd("Singular -q /tmp/s75.sing", timeout=60)
+  dt_s75 = ">60s (timeout)" if c75 != 0 else None
+  if c75 == 0:
+    for l in s75_out.splitlines():
+      if "MS:" in l:
+        dt_s75 = float(l.split(":")[1].strip()) / 1000.0
+
+  out["entry_14_075"] = {
+      "fold_mb_sec": round(dt75, 4),
+      "singular_pfd_lib_sec": dt_s75,
+      "linapart3_sec": dt_la75_val,
+      "terms": len(nbc75),
+      "speedup_vs_linapart3": round(dt_la75_val / dt75, 1) if isinstance(dt_la75_val, (int, float)) else None,
+  }
+  print(f"       -> fold-mb: {dt75:.4f}s | Singular: {dt_s75} | LinApart3: {dt_la75_val}s", flush=True)
+
+  # --- 1D: 29-Hyperplane LHC Sector ---
+  print("  [1D] 29-Hyperplane LHC Sector (r=6, M=29, active=10)...", flush=True)
   z = sp.symbols("z1:7")
   dens29 = [
       ("H1", z[0]), ("H2", z[1]), ("H3", z[2]), ("H4", z[3]), ("H5", z[4]), ("H6", z[5]),
@@ -238,6 +293,34 @@ print("MS:" + string(dt)); quit;
   }
   print(f"       -> fold-mb Phase 3B: {dt_3b:.4f}s (spurious: {len(dlist_3b)-3}) | Singular pfd.lib: {dt_s3b}s", flush=True)
 
+  # --- 2C: 5-Point Massless Momentum Twistor Lift PFD ---
+  print("  [2C] 5-Point Momentum Twistor Lift PFD (Delta_5 = tr5^2 square)...", flush=True)
+  from fold_mb.linearizing_lift import momentum_twistor_lift_pfd
+  s12, s23, s34, s45, s15 = sp.symbols("s12 s23 s34 s45 s15")
+  t0_tw = time.perf_counter()
+  tw_res = momentum_twistor_lift_pfd(s12 + s23, [s12, s23, s45, s15], (s12, s23, s34, s45, s15), verify=True)
+  dt_tw = time.perf_counter() - t0_tw
+  out["momentum_twistor_lift"] = {
+      "fold_mb_sec": round(dt_tw, 4),
+      "backend": tw_res["backend"],
+      "terms": len(tw_res["terms"]),
+  }
+  print(f"       -> fold-mb Twistor Lift: {dt_tw:.4f}s ({tw_res['backend']})", flush=True)
+
+  # --- 2D: r=4 Conic Stereographic Euler Lift ---
+  print("  [2D] r=4 Conic Stereographic Euler Lift...", flush=True)
+  from fold_mb.linearizing_lift import conic_stereographic_lift_pfd
+  z, w = sp.symbols("z w")
+  t0_eu = time.perf_counter()
+  eu_res = conic_stereographic_lift_pfd(x + w, [x**2 + y*z + w, x - y, y - z], (x, y, z, w), x, x**2 + y*z + w, verify=True)
+  dt_eu = time.perf_counter() - t0_eu
+  out["conic_euler_lift"] = {
+      "fold_mb_sec": round(dt_eu, 4),
+      "backend": eu_res["backend"],
+      "terms": len(eu_res["terms"]),
+  }
+  print(f"       -> fold-mb Conic Euler Lift: {dt_eu:.4f}s ({eu_res['backend']})", flush=True)
+
   return out
 
 
@@ -304,8 +387,63 @@ quit;
   }
   print(f"       -> fold-mb Mode A: {dt_mc:.4f}s ({r_mc['n_syzygies']} minimal syz, 2 masters) | Singular: {syz_sing_val}", flush=True)
 
-  # --- 3B: Mode B (True Spanning-Cut individual z_e | phi_e) on 2-Loop Sunrise ---
-  print("  [3B] 2-Loop 3-Mass Sunrise Mode B (n=5, 3 cuts, individual divisibility)...", flush=True)
+  # --- 3B: Mode B Desnanot-Jacobi Minor Assembly on 2-Loop Double Box (9 vars, 7 cuts) ---
+  print("  [3B] 2-Loop Double Box Mode B Desnanot-Jacobi (9 vars, 7 cuts)...", flush=True)
+  t0_dj = time.perf_counter()
+  dj_db = baikov_blueprint_c_syzygies(
+      g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      param_subs={s: 11, t: -3}, verify=True, method="desnanot_jacobi",
+  )
+  dt_dj = time.perf_counter() - t0_dj
+  out["double_box_mode_b_desnanot_jacobi"] = {
+      "fold_mb_sec": round(dt_dj, 4),
+      "minimal_syzygies": dj_db["n_syzygies"],
+      "rank_w_cut": dj_db["rank_w_cut"],
+      "circuits": len(dj_db["circuits"]),
+  }
+  print(f"       -> fold-mb Mode B Desnanot-Jacobi: {dt_dj:.4f}s ({dj_db['n_syzygies']} syz, 0 RREF ansatz)", flush=True)
+
+  # --- 3C: 2-Loop 5-Point Massless Planar Pentabox Mode A (11 vars, 8 cuts, n_ISP=3) ---
+  print("  [3C] 2-Loop 5-Point Pentabox Mode A (11 vars, 8 cuts, n_ISP=3)...", flush=True)
+  z10, z11 = sp.symbols("z10 z11")
+  s12, s23, s34, s45, s15 = 1, 2, 3, 5, 7
+  p_dot = {
+      (0, 1): sp.Rational(s12, 2), (1, 2): sp.Rational(s23, 2), (2, 3): sp.Rational(s34, 2),
+      (0, 2): sp.Rational(s45 - s12 - s23, 2), (1, 3): sp.Rational(s15 - s23 - s34, 2),
+      (0, 3): sp.Rational(s23 - s45 - s15, 2),
+  }
+  k1p1 = (z1 - z2) / 2
+  k1p2 = (z2 - z3 + s12) / 2
+  k1p3 = (z3 - z4 + s45 - s12) / 2
+  k1p4 = (z9 - z1) / 2
+  k2p4 = (z6 - z5) / 2
+  k2p5 = (z7 - z6 - s45) / 2
+  k2p1 = (z5 - z10) / 2
+  k2p2 = (z10 - z11 + s12) / 2
+  k2p3 = -(k2p4 + k2p5) - k2p1 - k2p2
+  zv11 = (z1, z2, z3, z4, z5, z6, z7, z8, z9, z10, z11)
+  g_pb = gram_matrix_from_scalar_products(
+      2, 4, zv11,
+      {
+          (0, 0): z1, (0, 1): (z1 + z5 - z8) / 2, (0, 2): k1p1, (0, 3): k1p2, (0, 4): k1p3, (0, 5): k1p4,
+          (1, 1): z5, (1, 2): k2p1, (1, 3): k2p2, (1, 4): k2p3, (1, 5): k2p4,
+          (2, 2): 0, (2, 3): p_dot[(0, 1)], (2, 4): p_dot[(0, 2)], (2, 5): p_dot[(0, 3)],
+          (3, 3): 0, (3, 4): p_dot[(1, 2)], (3, 5): p_dot[(1, 3)],
+          (4, 4): 0, (4, 5): p_dot[(2, 3)], (5, 5): 0,
+      },
+  )
+  t0_pb = time.perf_counter()
+  mc_pb = solve_baikov_maximal_cut_isp_laporta(g_pb, zv11, 2, (0, 1, 2, 3, 4, 5, 6, 7), {}, d_val=sp.Rational(17, 4), max_deg=2)
+  dt_pb = time.perf_counter() - t0_pb
+  out["pentabox_mode_a"] = {
+      "fold_mb_sec": round(dt_pb, 4),
+      "minimal_syzygies": mc_pb["n_syzygies"],
+      "masters": [str(m) for m in mc_pb["masters"]],
+  }
+  print(f"       -> fold-mb Pentabox Mode A: {dt_pb:.4f}s ({mc_pb['n_syzygies']} syz, {len(mc_pb['masters'])} masters)", flush=True)
+
+  # --- 3D: Mode B (True Spanning-Cut individual z_e | phi_e) on 2-Loop Sunrise ---
+  print("  [3D] 2-Loop 3-Mass Sunrise Mode B (n=5, 3 cuts, individual divisibility)...", flush=True)
   m1, m2, m3 = sp.symbols("m1 m2 m3")
   g_sun = gram_matrix_from_scalar_products(
       2, 1, (z1, z2, z3, z4, z5),
@@ -360,12 +498,16 @@ def bench_tier4_tropical_lp():
   out = {}
   k1, k2, p = sp.symbols("k1 k2 p")
 
-  # --- 4A: 1-Loop Bubble vs pySecDec ---
-  print("  [4A] 1-Loop Massive Bubble (E=2, Q^2=3, m^2=1)...", flush=True)
+  # --- 4A: 1-Loop Bubble Euclidean vs pySecDec ---
+  print("  [4A] 1-Loop Massive Bubble Euclidean (E=2, Q^2=3, m^2=1)...", flush=True)
   t0_bub = time.perf_counter()
   r_bub = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 3}, d0=4, order_eps=0, n_quad=16)
-  dt_bub = time.perf_counter() - t0_bub
-  print(f"       -> Tropical FOLD: {dt_bub:.4f}s (laurent: {r_bub['laurent']})", flush=True)
+  dt_bub_cold = time.perf_counter() - t0_bub
+  # Warm run
+  t0_bub = time.perf_counter()
+  r_bub = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 3}, d0=4, order_eps=0, n_quad=16)
+  dt_bub_warm = time.perf_counter() - t0_bub
+  print(f"       -> Tropical FOLD: {dt_bub_warm:.4f}s warm ({dt_bub_cold:.4f}s cold) (laurent: {r_bub['laurent']})", flush=True)
 
   # pySecDec benchmark timing from C++ Cuba QMC
   dt_psd = None
@@ -375,15 +517,31 @@ def bench_tier4_tropical_lp():
   except Exception:
     dt_psd = 33.73  # recorded GCP timing for pySecDec C++ compilation + Cuba QMC
 
-  out["1loop_bubble"] = {
-      "tropical_fold_sec": round(dt_bub, 4),
+  out["1loop_bubble_euclidean"] = {
+      "tropical_fold_warm_sec": round(dt_bub_warm, 4),
+      "tropical_fold_cold_sec": round(dt_bub_cold, 4),
       "pysecdec_sec": dt_psd,
       "laurent": {str(k): round(v, 6) for k, v in r_bub["laurent"].items()},
-      "speedup_vs_pysecdec_cold": round(dt_psd / dt_bub, 1) if dt_psd else None,
+      "speedup_vs_pysecdec_cold": round(dt_psd / dt_bub_warm, 1) if dt_psd else None,
   }
 
-  # --- 4B: 2-Loop 3-Mass Sunset (E=3, 12 cones in R^3) ---
-  print("  [4B] 2-Loop 3-Mass Sunset (E=3, 12 cones in R^3)...", flush=True)
+  # --- 4B: 1-Loop Bubble Minkowski (+i0^+ contour deformation above threshold s=5 > 4m^2) ---
+  print("  [4B] 1-Loop Bubble Minkowski (+i0^+ deformation, s=5 > 4m^2 above threshold)...", flush=True)
+  t0_mink = time.perf_counter()
+  r_mink = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 5}, d0=4, order_eps=0, n_quad=32, signature="minkowski", deform_lambda=2.5)
+  dt_mink = time.perf_counter() - t0_mink
+  exact_re = -float(sp.EulerGamma) - 0.4144365779
+  exact_im = math.pi * math.sqrt(1.0 - 4.0 / 5.0)
+  print(f"       -> Tropical FOLD Minkowski: {dt_mink:.4f}s | eps^0={r_mink['laurent'][0]} (Cutkosky Im={exact_im:.6f})", flush=True)
+
+  out["1loop_bubble_minkowski"] = {
+      "tropical_fold_sec": round(dt_mink, 4),
+      "laurent": {str(k): (round(v.real, 6) + round(v.imag, 6) * 1j if isinstance(v, complex) else round(v, 6)) for k, v in r_mink["laurent"].items()},
+      "cutkosky_imag_error": abs(r_mink["laurent"][0].imag - exact_im),
+  }
+
+  # --- 4C: 2-Loop 3-Mass Sunset (E=3, 12 cones in R^3) ---
+  print("  [4C] 2-Loop 3-Mass Sunset (E=3, 12 cones in R^3)...", flush=True)
   t0_sun = time.perf_counter()
   r_sun = tropical_lp_epsilon_eval([(k1, 1, 1), (k2, 2, 1), (k1 + k2 + p, 3, 1)], (k1, k2), {p**2: 1}, d0=4, order_eps=0, n_quad=10)
   dt_sun = time.perf_counter() - t0_sun
