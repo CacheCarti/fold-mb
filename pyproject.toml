@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fold-mb"
-version = "1.4.0"
-description = "Gröbner-free multi-loop Mellin-Barnes integral reduction and ghost-regulated epsilon expansion via Finite Orbit-Lattice Decomposition"
+version = "1.5.0"
+description = "Gröbner-free algebraic & multi-loop Feynman integral reduction (linear, nonlinear/algebraic-matroid, Baikov syzygies, toric/tropical) via Finite Orbit-Lattice Decomposition"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}

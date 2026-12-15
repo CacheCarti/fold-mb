@@ -1,10 +1,11 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "fold-mb: Gröbner-Free Multi-Loop Mellin–Barnes Integral Reduction and Ghost-Regulated Epsilon Expansion"
-version: 1.4.0
+title: "fold-mb: Gröbner-Free Algebraic & Multi-Loop Feynman Integral Reduction via Finite Orbit-Lattice Decomposition"
+version: 1.5.0
 date-released: 2026-12-15
 license: MIT
 authors:
   - family-names: Kumbham
     given-names: Manish
     email: mk9654@stern.nyu.edu
+abstract: "A Gröbner-free algebraic reduction framework for multi-loop Feynman integrals and structured polynomial systems, implementing linear hyperplane NBC decomposition, nonlinear algebraic-matroid peeling, Blueprint C Baikov Gram-determinant syzygies, and toric/tropical epsilon-expansions."
