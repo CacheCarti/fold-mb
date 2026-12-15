@@ -142,11 +142,12 @@ def baikov_blueprint_c_syzygies(
     param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
     verify: bool = True,
     method: str = "rref",
+    return_flint: bool = False,
 ) -> Dict[str, object]:
   """Generate minimal-degree cut-compatible Baikov syzygies via Blueprint C orbit stratification."""
   if method == "desnanot_jacobi":
     return desnanot_jacobi_cut_syzygies(
-        g_mat, z_vars, n_loops, cut_indices, param_subs=param_subs, verify=verify
+        g_mat, z_vars, n_loops, cut_indices, param_subs=param_subs, verify=verify, return_flint=return_flint
     )
   t0 = time.perf_counter()
   z_vars = tuple(z_vars)
@@ -774,6 +775,7 @@ def desnanot_jacobi_cut_syzygies(
     param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
     verify: bool = True,
     seed: int = 2026,
+    return_flint: bool = False,
 ) -> Dict[str, object]:
   """Mode B (Combinatorial Schur-Complement / Desnanot-Jacobi): Zero-RREF-ansatz cut syzygies.
 
@@ -882,8 +884,12 @@ def desnanot_jacobi_cut_syzygies(
             phi_mp[a] = phi_mp[a] + p_scaled * psi_flint[g_idx][a]
         if not psi0_flint[g_idx].is_zero():
           phi0_mp = phi0_mp + p_scaled * psi0_flint[g_idx]
-      phi_vec = [_flint_mpoly_to_sympy(pm, z_vars) for pm in phi_mp]
-      phi_0 = _flint_mpoly_to_sympy(phi0_mp, z_vars)
+      if return_flint:
+        syzygies.append((phi_mp, phi0_mp))
+      else:
+        phi_vec = [_flint_mpoly_to_sympy(pm, z_vars) for pm in phi_mp]
+        phi_0 = _flint_mpoly_to_sympy(phi0_mp, z_vars)
+        syzygies.append((phi_vec, phi_0))
     else:
       raw_coeffs = []
       for pos in range(len(circuit_cols)):
@@ -908,6 +914,7 @@ def desnanot_jacobi_cut_syzygies(
         for a in range(n_z):
           phi_vec[a] = sp.expand(phi_vec[a] + p_g * psi_sub[g_idx][a])
         phi_0 = sp.expand(phi_0 + p_g * psi0_sub[g_idx])
+      syzygies.append((phi_vec, phi_0))
 
     if verify:
       if use_flint_mp:
@@ -918,9 +925,8 @@ def desnanot_jacobi_cut_syzygies(
         for e in cut_list:
           if sp.expand(phi_vec[e].subs(z_vars[e], 0)) != 0:
             raise RuntimeError(f"Desnanot-Jacobi cut divisibility failed on z_{e}.")
-      if b_det is not None and sp.expand(sum(phi_vec[a] * db_dz[a] for a in range(n_z)) + phi_0 * b_det) != 0:
+      if b_det is not None and not return_flint and sp.expand(sum(phi_vec[a] * db_dz[a] for a in range(n_z)) + phi_0 * b_det) != 0:
         raise RuntimeError("Desnanot-Jacobi Baikov syzygy identity failed.")
-    syzygies.append((phi_vec, phi_0))
 
   return {
       "n_syzygies": len(syzygies),

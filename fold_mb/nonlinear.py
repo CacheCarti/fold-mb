@@ -225,18 +225,28 @@ def _invert_gram_to_z_coeffs(
     )
 
   m_rows = [[sp.expand(g_mat[r, s]).coeff(z) for z in z_vars] for r, s in sym_pairs]
-  m_inv = sp.Matrix(m_rows).inv()
+  if HAS_FLINT and all(v.is_Rational for row in m_rows for v in row):
+    import flint
+
+    flat = [flint.fmpq(int(sp.Rational(v).p), int(sp.Rational(v).q)) for row in m_rows for v in row]
+    fm_inv = flint.fmpq_mat(n_z, n_z, flat).inv()
+    m_inv_vals = [
+        [sp.Rational(int(fm_inv[i, j].p), int(fm_inv[i, j].q)) for j in range(n_z)]
+        for i in range(n_z)
+    ]
+  else:
+    m_inv = sp.Matrix(m_rows).inv()
+    m_inv_vals = [[sp.simplify(m_inv[i, j]) for j in range(n_z)] for i in range(n_z)]
 
   c_mats: List[sp.Matrix] = []
   for a in range(n_z):
     c_a = sp.zeros(k_dim, k_dim)
     for p_idx, (r, s) in enumerate(sym_pairs):
-      coeff = sp.simplify(m_inv[a, p_idx])
-      if r == s:
-        c_a[r, s] = coeff
-      else:
-        c_a[r, s] = coeff / 2
-        c_a[s, r] = coeff / 2
+      coeff = m_inv_vals[a][p_idx]
+      if coeff != 0:
+        val = coeff if r == s else coeff / 2
+        c_a[r, s] = val
+        c_a[s, r] = val
     c_mats.append(c_a)
   return c_mats
 
