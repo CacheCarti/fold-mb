@@ -1376,5 +1376,219 @@ def integrate_tropical_cone_minkowski_jit(
     out[i] = buf[0, i]
   return out
 
+@njit(cache=True)
+def _wide_hash(row: np.ndarray, M: np.int64) -> np.uint64:
+  h = np.uint64(14695981039346656037)
+  for i in range(M):
+    h ^= np.uint64(row[i])
+    h *= np.uint64(1099511628211)
+  return h
+
+
+@njit(cache=True)
+def _wide_lt(states: np.ndarray, sums: np.ndarray, a_id: np.int64, b_id: np.int64, M: np.int64) -> bool:
+  if sums[a_id] != sums[b_id]:
+    return sums[a_id] < sums[b_id]
+  for i in range(M):
+    va = states[a_id, i]
+    vb = states[b_id, i]
+    if va != vb:
+      return va < vb
+  return False
+
+
+@njit(cache=True)
+def _wide_heap_push(heap_ids: np.ndarray, h_len: np.int64, sid: np.int64, states: np.ndarray, sums: np.ndarray, M: np.int64) -> tuple:
+  if h_len >= len(heap_ids):
+    nh = np.empty(len(heap_ids) * 2, dtype=np.int64)
+    nh[:h_len] = heap_ids[:h_len]
+    heap_ids = nh
+  idx = h_len
+  heap_ids[idx] = sid
+  h_len += 1
+  while idx > 0:
+    par = (idx - 1) >> 1
+    if _wide_lt(states, sums, heap_ids[par], heap_ids[idx], M):
+      heap_ids[par], heap_ids[idx] = heap_ids[idx], heap_ids[par]
+      idx = par
+    else:
+      break
+  return heap_ids, h_len
+
+
+@njit(cache=True)
+def _wide_heap_pop(heap_ids: np.ndarray, h_len: np.int64, states: np.ndarray, sums: np.ndarray, M: np.int64) -> tuple:
+  top = heap_ids[0]
+  h_len -= 1
+  if h_len > 0:
+    heap_ids[0] = heap_ids[h_len]
+    idx = np.int64(0)
+    while True:
+      l = (idx << 1) + 1
+      r = l + 1
+      largest = idx
+      if l < h_len and _wide_lt(states, sums, heap_ids[largest], heap_ids[l], M):
+        largest = l
+      if r < h_len and _wide_lt(states, sums, heap_ids[largest], heap_ids[r], M):
+        largest = r
+      if largest == idx:
+        break
+      heap_ids[idx], heap_ids[largest] = heap_ids[largest], heap_ids[idx]
+      idx = largest
+  return top, h_len
+
+@njit(cache=True)
+def pass1_heap_peel_wide_modp_jit(
+    init_m: np.ndarray,
+    n_circ: np.int64,
+    sub_masks: np.ndarray,
+    bc_masks: np.ndarray,
+    is_affine: np.ndarray,
+    circ_lens: np.ndarray,
+    circ_indices: np.ndarray,
+    circ_step_coeffs: np.ndarray,
+    p: np.int64,
+) -> tuple:
+  """Native M <= 64 DAG topological max-heap Pass 1 peeling mod 61-bit p."""
+  M = len(init_m)
+  s_cap = np.int64(8192)
+  states = np.zeros((s_cap, M), dtype=np.uint8)
+  sums = np.zeros(s_cap, dtype=np.int64)
+  vals = np.zeros(s_cap, dtype=np.int64)
+  n_states = np.int64(1)
+
+  s0 = np.int64(0)
+  for i in range(M):
+    states[0, i] = init_m[i]
+    s0 += np.int64(init_m[i])
+  sums[0] = s0
+  vals[0] = np.int64(1)
+
+  ht_cap = np.int64(16384)
+  ht_slots = np.full(ht_cap, -1, dtype=np.int64)
+  ht_mask = np.int64(ht_cap - 1)
+  h0 = np.int64(_wide_hash(states[0], M)) & ht_mask
+  ht_slots[h0] = 0
+
+  heap_ids = np.empty(8192, dtype=np.int64)
+  heap_ids[0] = 0
+  h_len = np.int64(1)
+
+  leaf_ids = np.empty(4096, dtype=np.int64)
+  n_leaves = np.int64(0)
+  cand = np.empty(M, dtype=np.uint8)
+  one_u64 = np.uint64(1)
+
+  while h_len > 0:
+    sid, h_len = _wide_heap_pop(heap_ids, h_len, states, sums, M)
+    coeff = vals[sid]
+    vals[sid] = 0
+    if coeff == 0:
+      continue
+
+    supp_mask = np.uint64(0)
+    for i in range(M):
+      if states[sid, i] != 0:
+        supp_mask |= one_u64 << np.uint64(i)
+
+    matched_c = np.int64(-1)
+    for c in range(n_circ):
+      if is_affine[c] != 0:
+        if (supp_mask & sub_masks[c]) == sub_masks[c]:
+          matched_c = c
+          break
+      else:
+        if (supp_mask & bc_masks[c]) == bc_masks[c]:
+          matched_c = c
+          break
+
+    if matched_c < 0:
+      vals[sid] = coeff
+      if n_leaves >= len(leaf_ids):
+        nl = np.empty(len(leaf_ids) * 2, dtype=np.int64)
+        nl[:n_leaves] = leaf_ids[:n_leaves]
+        leaf_ids = nl
+      leaf_ids[n_leaves] = sid
+      n_leaves += 1
+      continue
+
+    c = matched_c
+    clen = circ_lens[c]
+    n_branches = clen if is_affine[c] != 0 else clen - 1
+    i_max = circ_indices[c, clen - 1]
+    cur_sum = sums[sid]
+
+    for k in range(n_branches):
+      step_v = mulmod_61(coeff, circ_step_coeffs[c, k], p)
+      if step_v == 0:
+        continue
+      for i in range(M):
+        cand[i] = states[sid, i]
+      idx_i = circ_indices[c, k]
+      cand[idx_i] -= 1
+      if is_affine[c] != 0:
+        new_sum = cur_sum - 1
+      else:
+        cand[i_max] += 1
+        new_sum = cur_sum
+
+      if n_states * 10 >= ht_cap * 6:
+        ht_cap *= 2
+        ht_slots = np.full(ht_cap, -1, dtype=np.int64)
+        ht_mask = np.int64(ht_cap - 1)
+        for old_s in range(n_states):
+          hs = np.int64(_wide_hash(states[old_s], M)) & ht_mask
+          while ht_slots[hs] >= 0:
+            hs = (hs + 1) & ht_mask
+          ht_slots[hs] = old_s
+
+      hs = np.int64(_wide_hash(cand, M)) & ht_mask
+      found = np.int64(-1)
+      while ht_slots[hs] >= 0:
+        cand_id = ht_slots[hs]
+        eq = True
+        for i in range(M):
+          if states[cand_id, i] != cand[i]:
+            eq = False
+            break
+        if eq:
+          found = cand_id
+          break
+        hs = (hs + 1) & ht_mask
+
+      if found >= 0:
+        nv = vals[found] + step_v
+        if nv >= p:
+          nv -= p
+        vals[found] = nv
+      else:
+        if n_states >= s_cap:
+          s_cap *= 2
+          ns = np.zeros((s_cap, M), dtype=np.uint8)
+          ns[:n_states] = states[:n_states]
+          states = ns
+          nsm = np.zeros(s_cap, dtype=np.int64)
+          nsm[:n_states] = sums[:n_states]
+          sums = nsm
+          nv_arr = np.zeros(s_cap, dtype=np.int64)
+          nv_arr[:n_states] = vals[:n_states]
+          vals = nv_arr
+        new_id = n_states
+        n_states += 1
+        for i in range(M):
+          states[new_id, i] = cand[i]
+        sums[new_id] = new_sum
+        vals[new_id] = step_v
+        ht_slots[hs] = new_id
+        heap_ids, h_len = _wide_heap_push(heap_ids, h_len, new_id, states, sums, M)
+
+  out_states = np.empty((n_leaves, M), dtype=np.uint8)
+  out_vals = np.empty(n_leaves, dtype=np.int64)
+  for i in range(n_leaves):
+    lid = leaf_ids[i]
+    out_states[i] = states[lid]
+    out_vals[i] = vals[lid]
+  return out_states, out_vals
+
 
 

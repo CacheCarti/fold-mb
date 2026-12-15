@@ -563,13 +563,47 @@ def solve_baikov_maximal_cut_isp_laporta(
         all_integrals.update(eq.keys())
 
   ordered_ints = sorted(all_integrals, key=lambda nt: (sum(max(0, x) for x in nt) + sum(max(0, -x) for x in nt), sum(abs(x) for x in nt), nt), reverse=True)
+  col_of = {nu_t: idx for idx, nu_t in enumerate(ordered_ints)}
   n_cols = len(ordered_ints)
 
   def _get_rref(p):
-    rows_m = [[(int(eq[nt].p) * pow(int(eq[nt].q) % p, p - 2, p)) % p if nt in eq else 0 for nt in ordered_ints] for eq in eqs]
+    rows_m = [[0] * n_cols for _ in range(len(eqs))]
+    for r_i, eq in enumerate(eqs):
+      for nu_t, qv in eq.items():
+        rows_m[r_i][col_of[nu_t]] = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
     m_fp = flint.nmod_mat(len(rows_m), n_cols, [x for r in rows_m for x in r], p)
     rf, rk = m_fp.rref()
     return [[int(rf[i, j]) for j in range(n_cols)] for i in range(rk)]
+
+  def _solve_sparse_masters(p, piv_cols, master_cols, piv_rows_idx):
+    from .finite_field import SparseModPMatrix, sparse_markowitz_solve_modp, wiedemann_solve_modp
+    r_piv = len(piv_cols)
+    p_map = {c: idx for idx, c in enumerate(piv_cols)}
+    p_row_dicts = []
+    for r_orig in piv_rows_idx:
+      rd = {}
+      for nu_t, qv in eqs[r_orig].items():
+        c = col_of[nu_t]
+        if c in p_map:
+          vm = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
+          if vm != 0:
+            rd[p_map[c]] = vm
+      p_row_dicts.append(rd)
+    smat = SparseModPMatrix(r_piv, r_piv, p_row_dicts, p)
+    cols_out = [[] for _ in range(r_piv)]
+    for mc in master_cols:
+      nu_mc = ordered_ints[mc]
+      rhs_neg = [
+          (p - (int(eqs[r_orig][nu_mc].p) * pow(int(eqs[r_orig][nu_mc].q) % p, p - 2, p)) % p) % p
+          if nu_mc in eqs[r_orig] else 0
+          for r_orig in piv_rows_idx
+      ]
+      sol_mc = sparse_markowitz_solve_modp([dict(rd) for rd in p_row_dicts], rhs_neg, r_piv, p)
+      if sol_mc is None:
+        sol_mc = wiedemann_solve_modp(smat, rhs_neg, p)
+      for r_i in range(r_piv):
+        cols_out[r_i].append(sol_mc[r_i] % p)
+    return cols_out
 
   p0 = PRIMES_61[0]
   rref0 = _get_rref(p0)
@@ -578,16 +612,34 @@ def solve_baikov_maximal_cut_isp_laporta(
   master_cols = [c for c in range(n_cols) if c not in piv_set]
   masters_isp = [ordered_ints[c] for c in master_cols]
 
+  piv_rows_idx = None
+  if n_cols > 100 and len(piv_cols) > 0:
+    p_map = {c: idx for idx, c in enumerate(piv_cols)}
+    t_rows = [[0] * len(eqs) for _ in range(len(piv_cols))]
+    for r_orig, eq in enumerate(eqs):
+      for nu_t, qv in eq.items():
+        c = col_of[nu_t]
+        if c in p_map:
+          t_rows[p_map[c]][r_orig] = (int(qv.p) * pow(int(qv.q) % p0, p0 - 2, p0)) % p0
+    trf, trk = flint.nmod_mat(len(piv_cols), len(eqs), [x for r in t_rows for x in r], p0).rref()
+    if trk == len(piv_cols):
+      piv_rows_idx = [next(j for j in range(len(eqs)) if int(trf[i, j]) != 0) for i in range(trk)]
+
   crt_coeffs = [[(p0 - rref0[r_i][mc]) % p0 for mc in master_cols] for r_i in range(len(piv_cols))]
   crt_mod = p0
   p_idx = 1
   p_ver = PRIMES_61[p_idx]
   p_idx += 1
-  rref_v = _get_rref(p_ver)
-  ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+  if piv_rows_idx is not None:
+    ver_coeffs = _solve_sparse_masters(p_ver, piv_cols, master_cols, piv_rows_idx)
+    len_match = True
+  else:
+    rref_v = _get_rref(p_ver)
+    ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+    len_match = (len(rref_v) == len(piv_cols))
 
   while True:
-    all_ok = len(rref_v) == len(piv_cols)
+    all_ok = len_match
     cands = []
     if all_ok:
       for r_i in range(len(piv_cols)):
@@ -610,8 +662,13 @@ def solve_baikov_maximal_cut_isp_laporta(
     crt_mod *= p_ver
     p_ver = PRIMES_61[p_idx]
     p_idx += 1
-    rref_v = _get_rref(p_ver)
-    ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+    if piv_rows_idx is not None:
+      ver_coeffs = _solve_sparse_masters(p_ver, piv_cols, master_cols, piv_rows_idx)
+      len_match = True
+    else:
+      rref_v = _get_rref(p_ver)
+      ver_coeffs = [[(p_ver - rref_v[r_i][mc]) % p_ver for mc in master_cols] for r_i in range(len(piv_cols))]
+      len_match = (len(rref_v) == len(piv_cols))
 
   def _to_full(nu_isp):
     out_full = [1 if i in cut_set else 0 for i in range(n_z)]

@@ -946,3 +946,43 @@ def conic_stereographic_lift_pfd(
 
 
 
+def hexagon_momentum_twistor_map(
+    s_vars: Sequence[sp.Symbol],
+    x_vars: Optional[Sequence[sp.Symbol]] = None,
+) -> Tuple[Dict[sp.Symbol, sp.Expr], Tuple[sp.Symbol, ...]]:
+  """6-point massless momentum-twistor lift (8 independent 4D twistor variables x_1..x_8).
+
+  Maps the 9 planar Mandelstam invariants (s12, s23, s34, s45, s56, s61, s123, s234, s345)
+  to rational functions of (x1, ..., x8) via the 4x6 Hodges twistor matrix Z_6,
+  automatically satisfying the 4D Gram determinant constraint and rationalizing 6-pt Gram roots.
+  """
+  if len(s_vars) != 9:
+    raise ValueError("hexagon_momentum_twistor_map requires 9 invariants (s12,s23,s34,s45,s56,s61,s123,s234,s345).")
+  xv = tuple(x_vars) if x_vars is not None else sp.symbols("x_tw1:9")
+  if len(xv) != 8:
+    raise ValueError("x_vars must have length 8.")
+  x1, x2, x3, x4, x5, x6, x7, x8 = xv
+  z6 = sp.Matrix([
+      [1, 0, 1 / x1, (1 + x2) / (x1 * x2), (1 + x3 * (1 + x2)) / (x1 * x2 * x3), (1 + x4 * (1 + x3 * (1 + x2))) / (x1 * x2 * x3 * x4)],
+      [0, 1, 1, 1, 1, 1],
+      [0, 0, 0, x5 / x2, 1, 1 + x6 * (1 - x5 / x2)],
+      [0, 0, 1, 1, (x5 - x7) / x5, (x5 - x7 - x8) / x5],
+  ])
+
+  def _br4(i, j, k, l):
+    return sp.cancel(sp.Matrix.hstack(z6[:, i], z6[:, j], z6[:, k], z6[:, l]).det())
+
+  def _br2(i, j):
+    return sp.cancel(z6[0, i] * z6[1, j] - z6[1, i] * z6[0, j])
+
+  def _xsq(i, j):
+    i0, i1 = (i - 1) % 6, i % 6
+    j0, j1 = (j - 1) % 6, j % 6
+    return sp.cancel(_br4(i0, i1, j0, j1) / (_br2(i0, i1) * _br2(j0, j1)))
+
+  pairs = [(0, 2), (1, 3), (2, 4), (3, 5), (4, 0), (5, 1), (0, 3), (1, 4), (2, 5)]
+  subs_map = {s_v: _xsq(i, j) for s_v, (i, j) in zip(s_vars, pairs)}
+  return subs_map, xv
+
+
+

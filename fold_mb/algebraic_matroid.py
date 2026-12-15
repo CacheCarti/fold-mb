@@ -183,8 +183,31 @@ def _find_central_circuit_relation(
       vals.append(acc)
     return vals
 
+  d_deg_bounds = [
+      (min(sum(e) for e, _ in tq), max(sum(e) for e, _ in tq)) if tq else (0, 0)
+      for tq in d_terms_q
+  ]
+
   for rel_deg in range(1, max_rel_deg + 1):
-    monoms = _nonconst_monomial_exps(k, rel_deg)
+    raw_monoms = _nonconst_monomial_exps(k, rel_deg)
+    # Newton-polytope degree-overlap pruning: a monomial D^beta cannot appear alone at an extreme degree
+    deg_intervals = [
+        (
+            sum(beta[j] * d_deg_bounds[j][0] for j in range(k)),
+            sum(beta[j] * d_deg_bounds[j][1] for j in range(k)),
+        )
+        for beta in raw_monoms
+    ]
+    monoms = [
+        beta
+        for idx_b, beta in enumerate(raw_monoms)
+        if any(
+            idx_o != idx_b and not (deg_intervals[idx_b][1] < deg_intervals[idx_o][0] or deg_intervals[idx_b][0] > deg_intervals[idx_o][1])
+            for idx_o in range(len(raw_monoms))
+        )
+    ]
+    if len(monoms) < 2:
+      continue
     n_cols = len(monoms)
     n_rows = n_cols + 4
 
@@ -403,9 +426,54 @@ def bkk_sparse_resultant_peel(
       for beta, cv in col_entries[old_c].items():
         if beta != zero_b and cv != 0:
           mat_rows[row_of[beta]][new_c] = cv
-    dm = DomainMatrix.from_Matrix(sp.Matrix(mat_rows))
-    ns_m = dm.nullspace().to_Matrix()
-    null_vecs = [[sp.expand(ns_m[r, c]) for c in range(len(kept_cols))] for r in range(ns_m.rows)]
+    is_num_mat = all(v.is_Rational for r_m in mat_rows for v in r_m)
+    if is_num_mat:
+      n_kc = len(kept_cols)
+      def _bkk_modp(p):
+        return [[(int(sp.Rational(v).p) * pow(int(sp.Rational(v).q) % p, p - 2, p)) % p for v in r_m] for r_m in mat_rows]
+      p0 = PRIMES_61[0]
+      piv0, free0, bas0 = rref_nullspace_modp_flint(_bkk_modp(p0), n_kc, p0)
+      if not bas0:
+        null_vecs = []
+      else:
+        crt_b = [list(vec) for vec in bas0]
+        crt_m = p0
+        pi = 1
+        pv = PRIMES_61[pi]
+        pi += 1
+        piv_v, free_v, bas_v = rref_nullspace_modp_flint(_bkk_modp(pv), n_kc, pv)
+        null_vecs = []
+        while True:
+          ok = (piv_v == piv0 and free_v == free0)
+          cands = []
+          if ok:
+            for bi in range(len(bas0)):
+              rq = []
+              for cj in range(n_kc):
+                rec = wang_rational_reconstruct(crt_b[bi][cj], crt_m)
+                if rec is None or rec[1] % pv == 0 or (rec[0] * pow(rec[1] % pv, pv - 2, pv)) % pv != bas_v[bi][cj]:
+                  ok = False
+                  break
+                rq.append(sp.Rational(rec[0], rec[1]))
+              if not ok:
+                break
+              cands.append(rq)
+          if ok:
+            null_vecs = cands
+            break
+          if pi >= len(PRIMES_61):
+            break
+          for bi in range(len(bas0)):
+            for cj in range(n_kc):
+              crt_b[bi][cj], _ = crt_pair(crt_b[bi][cj], crt_m, bas_v[bi][cj], pv)
+          crt_m *= pv
+          pv = PRIMES_61[pi]
+          pi += 1
+          piv_v, free_v, bas_v = rref_nullspace_modp_flint(_bkk_modp(pv), n_kc, pv)
+    else:
+      dm = DomainMatrix.from_Matrix(sp.Matrix(mat_rows))
+      ns_m = dm.nullspace().to_Matrix()
+      null_vecs = [[sp.expand(ns_m[r, c]) for c in range(len(kept_cols))] for r in range(ns_m.rows)]
 
   for vec in sorted(null_vecs, key=lambda v: sum(1 for x in v if x != 0)):
     res_expr = sp.Integer(0)

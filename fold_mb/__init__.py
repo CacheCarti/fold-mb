@@ -107,6 +107,7 @@ from .fold_bool import (
 )
 from .linearizing_lift import (
     conic_stereographic_lift_pfd,
+    hexagon_momentum_twistor_map,
     kallen_landau_lift_pfd,
     momentum_twistor_lift_pfd,
     pentagon_momentum_twistor_map,
@@ -226,6 +227,7 @@ __all__ = [
     "quadratic_splitprime_galois_pfd",
     "kallen_landau_lift_pfd",
     "pentagon_momentum_twistor_map",
+    "hexagon_momentum_twistor_map",
     "momentum_twistor_lift_pfd",
     "conic_stereographic_lift_pfd",
     "tonelli_shanks_modp",

@@ -500,7 +500,7 @@ def _canonicalize_nbc_output(arr, out):
   return {k: v for k, v in cur.items() if v != 0 and not (_numerically_zero(v) and sp.cancel(v) == 0)}
 
 
-def _pass1_jit_crt(arr, init_m):
+def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
   """Run Pass 1 DAG topological peeling mod 61-bit primes in LLVM Numba + CRT/Wang."""
   M = arr.M
   sum_init = sum(init_m)
@@ -511,11 +511,12 @@ def _pass1_jit_crt(arr, init_m):
     bits_per_entry = 5
   elif sum_init < 64 and M <= 9:
     bits_per_entry = 6
-  if bits_per_entry == 0 or not all(c.is_Rational for c in arr.consts):
+  use_wide = (bits_per_entry == 0 and M <= 64 and max(init_m, default=0) < 255 and sum_init <= 100)
+  if (bits_per_entry == 0 and not use_wide) or not all(c.is_Rational for c in arr.consts):
     return None
 
   try:
-    from ._accel import HAS_NUMBA, pass1_heap_peel_modp_jit
+    from ._accel import HAS_NUMBA, pass1_heap_peel_modp_jit, pass1_heap_peel_wide_modp_jit
     if not HAS_NUMBA:
       return None
     import numpy as np
@@ -524,7 +525,13 @@ def _pass1_jit_crt(arr, init_m):
     return None
 
   if not arr._circuit_masks:
-    arr._compute_all_circuits()
+    active_idx = [i for i, p in enumerate(init_m) if p > 0]
+    if len(active_idx) <= 14:
+      arr._compute_circuits_on(active_idx)
+    elif M <= 12:
+      arr._compute_all_circuits()
+    else:
+      return None
 
   circ_list = arr._circuit_masks
   n_circ = len(circ_list)
@@ -538,9 +545,12 @@ def _pass1_jit_crt(arr, init_m):
     for k, idx_i in enumerate(sub):
       circ_indices[ci, k] = idx_i
 
-  init_key = np.uint64(sum_init) << np.uint64(bits_per_entry * M)
-  for i, pw in enumerate(init_m):
-    init_key |= np.uint64(pw) << np.uint64(bits_per_entry * (M - 1 - i))
+  if not use_wide:
+    init_key = np.uint64(sum_init) << np.uint64(bits_per_entry * M)
+    for i, pw in enumerate(init_m):
+      init_key |= np.uint64(pw) << np.uint64(bits_per_entry * (M - 1 - i))
+  else:
+    init_arr = np.array(init_m, dtype=np.uint8)
 
   def _run_pass1_prime(p_mod):
     step_coeffs = np.zeros((max(1, n_circ), max_clen), dtype=np.int64)
@@ -559,11 +569,16 @@ def _pass1_jit_crt(arr, init_m):
         inv_lm = pow(l_max % p_mod, p_mod - 2, p_mod)
         for k in range(len(sub) - 1):
           step_coeffs[ci, k] = ((-int(lam[k])) * inv_lm) % p_mod
-    lk, lv = pass1_heap_peel_modp_jit(
-        init_key, M, bits_per_entry, n_circ,
-        sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
+    if not use_wide:
+      lk, lv = pass1_heap_peel_modp_jit(
+          init_key, M, bits_per_entry, n_circ,
+          sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
+      )
+      return {int(k): int(v) for k, v in zip(lk, lv) if v != 0}
+    ost, ov = pass1_heap_peel_wide_modp_jit(
+        init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
     )
-    return {int(k): int(v) for k, v in zip(lk, lv) if v != 0}
+    return {tuple(int(x) for x in ost[idx]): int(ov[idx]) for idx in range(len(ov)) if ov[idx] != 0}
 
   p_iter = iter(PRIMES_61)
   def _next_p1():
@@ -587,8 +602,10 @@ def _pass1_jit_crt(arr, init_m):
         all_ok = False
         break
       if rat[0] != 0:
-        rec_map[k_u] = sp.Rational(rat[0], rat[1])
+        rec_map[k_u] = rat if return_int_fracs else sp.Rational(rat[0], rat[1])
     if all_ok:
+      if use_wide:
+        return rec_map
       emask = (1 << bits_per_entry) - 1
       out_m = {}
       for k_u, qv in rec_map.items():
@@ -601,7 +618,7 @@ def _pass1_jit_crt(arr, init_m):
     p_ver, dv = _next_p1()
 
 
-def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto"):
+def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto", return_raw=False):
   """Two-pass Gröbner-free FOLD-MB partial-fraction reduction onto the NBC basis.
 
   Parameters:
@@ -638,7 +655,27 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
     num_poly = sp.expand(num_poly * num_scale)
 
   # --- PASS 1: Level-by-level integer-tuple circuit peeling (Numba mod-p fast path + Python fallback) ---
-  nbc_m = _pass1_jit_crt(arr, init_m)
+  is_const_rat_num = (not (num_poly.free_symbols & set(vars_z))) and num_poly.is_Rational and not has_scaling
+  if return_raw and is_const_rat_num:
+    raw_int = _pass1_jit_crt(arr, init_m, return_int_fracs=True)
+    if raw_int is not None:
+      t_pass1 = time.perf_counter() - t_start
+      nq_p, nq_q = int(num_poly.p), int(num_poly.q)
+      out_raw = {}
+      for m_tup, (rp, rq) in raw_int.items():
+        supp = tuple(i for i, p in enumerate(m_tup) if p > 0)
+        key = (tuple(arr.labels[i] for i in supp), tuple(m_tup[i] for i in supp)) if supp else ((), ())
+        if nq_p == 1 and nq_q == 1:
+          out_raw[key] = (rp, rq)
+        else:
+          import math
+          np_v, nq_v = rp * nq_p, rq * nq_q
+          g = math.gcd(abs(np_v), nq_v)
+          out_raw[key] = (np_v // g, nq_v // g)
+      t_total = time.perf_counter() - t_start
+      return out_raw, t_pass1, 0.0, t_total
+
+  nbc_m = _pass1_jit_crt(arr, init_m, return_int_fracs=False)
   if nbc_m is None:
     from fractions import Fraction
 
@@ -778,7 +815,10 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
       out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
 
   t_pass2 = time.perf_counter() - t_p2_start
-  out = _canonicalize_nbc_output(arr, out)
+  if num_poly.free_symbols & set(vars_z):
+    out = _canonicalize_nbc_output(arr, out)
+  else:
+    out = {(((), ()) if k == () else k): v for k, v in out.items() if v != 0}
   if has_scaling:
     lbl_to_idx = {lbl: idx for idx, lbl in enumerate(arr.labels)}
     scaled_out = {}
@@ -804,6 +844,17 @@ def canonical_comp_indices(arr, supp_indices):
     return tuple(range(arr.r))
   if len(supp_indices) == arr.r:
     return ()
+  if HAS_FLINT:
+    k_len = len(supp_indices)
+    flat_rev = [arr.normals[i][arr.r - 1 - c] for i in supp_indices for c in range(arr.r)]
+    r_mat, rk = fmpq_mat(k_len, arr.r, flat_rev).rref()
+    pivots = set()
+    for row in range(rk):
+      for c in range(arr.r):
+        if r_mat[row, c] != 0:
+          pivots.add(arr.r - 1 - c)
+          break
+    return tuple(j for j in range(arr.r) if j not in pivots)
   n_sub = sp.Matrix([arr.normals[i] for i in supp_indices])
   _, rev_pivots = n_sub[:, ::-1].rref()
   pivots = {arr.r - 1 - p for p in rev_pivots}

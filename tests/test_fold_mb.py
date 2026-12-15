@@ -1831,5 +1831,47 @@ def test_v15_class3_desnanot_jacobi_pentabox_and_sparse_gluing():
 
 
 
+def test_v15_batch2_raw_wide_jit_and_hexagon_twistor():
+  """Verify Batch 2: return_raw=True, M=29 wide Pass 1 JIT, and 6-point hexagon momentum twistor map."""
+  from fold_mb.linearizing_lift import hexagon_momentum_twistor_map
+
+  # 1. return_raw=True matches standard output on (03, 89)
+  c2, c3, c4, c5 = sp.symbols("c2 c3 c4 c5")
+  d03 = [
+      ("D0", c2), ("D1", c3), ("D2", 1 + c2 - c4), ("D3", -1 + c3 + c4),
+      ("D4", -1 + c3 - c5), ("D5", c2 + c3 - c5), ("D6", c2 - c4 - c5),
+  ]
+  pw03 = (2, 1, 2, 3, 2, 1, 2)
+  std_out, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp")
+  raw_out, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp", return_raw=True)
+  assert len(raw_out) == len(std_out) == 424
+  for k, (rp, rq) in raw_out.items():
+    assert sp.Rational(rp, rq) == std_out[k]
+
+  # 2. M=29 wide Numba JIT on 29-plane LHC sector
+  z = sp.symbols("z1:7")
+  d29 = [
+      ("H1", z[0]), ("H2", z[1]), ("H3", z[2]), ("H4", z[3]), ("H5", z[4]), ("H6", z[5]),
+      ("H7", z[0] + z[1]), ("H8", z[1] + z[2]), ("H9", z[2] + z[3]), ("H10", z[3] + z[4]),
+      ("H11", z[4] + z[5]), ("H12", z[0] + z[5]), ("H13", z[0] + z[2]), ("H14", z[1] + z[3]),
+      ("H15", z[2] + z[4]), ("H16", z[3] + z[5]), ("H17", z[0] + z[4]), ("H18", z[1] + z[5]),
+      ("H19", z[0] + z[1] + z[2]), ("H20", z[1] + z[2] + z[3]), ("H21", z[2] + z[3] + z[4]),
+      ("H22", z[3] + z[4] + z[5]), ("H23", z[0] + z[1] + 1), ("H24", z[1] + z[2] + 1),
+      ("H25", z[2] + z[3] + 1), ("H26", z[3] + z[4] + 1), ("H27", z[4] + z[5] + 1),
+      ("H28", z[0] + z[5] + 1), ("H29", z[0] + z[2] + 1),
+  ]
+  act29 = tuple(1 if i < 10 else 0 for i in range(29))
+  nbc29, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), d29, z, init_m=act29, backend="modp")
+  assert len(nbc29) == 34
+
+  # 3. 6-point hexagon momentum twistor map: full 4D Jacobian rank 8
+  s_syms = sp.symbols("s12 s23 s34 s45 s56 s61 s123 s234 s345")
+  subs6, xv6 = hexagon_momentum_twistor_map(s_syms)
+  pt = {xv6[i]: i + 2 for i in range(8)}
+  jac6 = sp.Matrix([[sp.diff(subs6[sv], xv).subs(pt) for xv in xv6] for sv in s_syms])
+  assert jac6.rank() == 8
+
+
+
 
 

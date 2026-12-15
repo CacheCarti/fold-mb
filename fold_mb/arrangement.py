@@ -92,13 +92,18 @@ class HyperplaneArrangement:
 
   def _compute_all_circuits(self):
     """Precompute minimal linearly dependent circuits (2 <= |C| <= r + 1)."""
+    self._compute_circuits_on(range(self.M))
+
+  def _compute_circuits_on(self, indices):
+    """Precompute minimal circuits supported on a subset of hyperplane indices."""
+    idx_list = sorted(indices)
     compute_fn = (
         _compute_circuit_sub_flint if HAS_FLINT else _compute_circuit_sub_sympy
     )
-    max_size = min(self.r + 1, self.M)
-    found_masks = []
+    max_size = min(self.r + 1, len(idx_list))
+    found_masks = [pm for pm, _, _, _, _ in self._circuit_masks]
     for size in range(2, max_size + 1):
-      for sub in combinations(range(self.M), size):
+      for sub in combinations(idx_list, size):
         smask = 0
         for i in sub:
           smask |= 1 << i
