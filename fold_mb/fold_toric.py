@@ -10,7 +10,10 @@ import math
 from itertools import combinations
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import flint
+try:
+  import flint
+except ImportError:
+  flint = None
 import sympy as sp
 
 

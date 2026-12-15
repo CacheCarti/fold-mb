@@ -14,7 +14,10 @@ Lee-Pomeransky polynomials G(alpha) = U(alpha) + F(alpha) and Baikov determinant
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import flint
+try:
+  import flint
+except ImportError:
+  flint = None
 import numpy as np
 import sympy as sp
 from scipy.spatial import ConvexHull

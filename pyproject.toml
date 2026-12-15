@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fold-mb"
-version = "1.5.0"
+version = "1.5.1"
 description = "Gröbner-free algebraic & multi-loop Feynman integral reduction (linear, nonlinear/algebraic-matroid, Baikov syzygies, toric/tropical) via Finite Orbit-Lattice Decomposition"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,10 +37,11 @@ dependencies = [
     "sympy>=1.14",
     "scipy>=1.10",
     "numpy>=1.24",
+    "python-flint>=0.7",
 ]
 
 [project.optional-dependencies]
-fast = ["python-flint>=0.9", "numba>=0.58"]
+fast = ["numba>=0.58"]
 dev = ["pytest>=8.0"]
 
 [project.urls]
