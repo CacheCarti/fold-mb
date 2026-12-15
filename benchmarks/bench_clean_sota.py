@@ -186,7 +186,9 @@ print("MS:" + string(dt)); quit;
   ]
   act29 = tuple(1 if i < 10 else 0 for i in range(len(dens29)))
   t0 = time.perf_counter()
-  nbc29, _, _, dt29 = fold_mb_nbc_reduce(sp.Integer(1), dens29, z, init_m=act29, backend="modp")
+  nbc29, _, _, dt29_cold = fold_mb_nbc_reduce(sp.Integer(1), dens29, z, init_m=act29, backend="modp")
+  t0 = time.perf_counter()
+  nbc29, _, _, dt29_warm = fold_mb_nbc_reduce(sp.Integer(1), dens29, z, init_m=act29, backend="modp")
   # Singular reciprocal-ideal slimgb + pfd.lib on the active 10-hyperplane LHC sector
   d29_active_str = ",".join(str(e) for _, e in dens29[:10])
   q_vars = ",".join(f"q{i}" for i in range(1, 11))
@@ -203,11 +205,12 @@ quit;
   s29_val = ">30s (timeout)" if c29 != 0 else round(dt_s29, 4)
 
   out["lhc_29_planes"] = {
-      "fold_mb_sec": round(dt29, 4),
+      "fold_mb_warm_sec": round(dt29_warm, 4),
+      "fold_mb_cold_sec": round(dt29_cold, 4),
       "singular_slimgb_sec": s29_val,
       "terms": len(nbc29),
   }
-  print(f"       -> fold-mb: {dt29:.4f}s | Singular slimgb (reciprocal ideal): {s29_val}", flush=True)
+  print(f"       -> fold-mb: {dt29_warm:.4f}s warm ({dt29_cold:.4f}s cold) | Singular slimgb: {s29_val}", flush=True)
 
   return out
 
@@ -572,6 +575,9 @@ def main():
   _k1, _p = sp.symbols("k1 p")
   tropical_lp_epsilon_eval([(_k1, 1, 1), (_k1 + _p, 1, 1)], (_k1,), {_p**2: 3}, d0=4, order_eps=0, n_quad=16)
   tropical_lp_epsilon_eval([(_k1, 1, 1), (_k1 + _p, 1, 1)], (_k1,), {_p**2: 5}, d0=4, order_eps=0, n_quad=16, signature="minkowski")
+  from fold_mb.linearizing_lift import quadratic_splitprime_galois_pfd
+  _s = sp.Symbol("_s")
+  quadratic_splitprime_galois_pfd(_s**3 + 1, [_s**2 + 1, _s - 1], _s, init_m=(1, 1), verify=False)
 
   results = {}
   results["tier1_linear_pfd"] = bench_tier1_linear_pfd()
