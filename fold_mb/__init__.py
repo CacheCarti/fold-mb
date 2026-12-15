@@ -106,7 +106,10 @@ from .fold_bool import (
     gate_xor,
 )
 from .linearizing_lift import (
+    conic_stereographic_lift_pfd,
     kallen_landau_lift_pfd,
+    momentum_twistor_lift_pfd,
+    pentagon_momentum_twistor_map,
     quadratic_galois_nbc_pfd,
     quadratic_splitprime_galois_pfd,
     tonelli_shanks_modp,
@@ -114,11 +117,14 @@ from .linearizing_lift import (
 from .algebraic_matroid import (
     AlgebraicMatroid,
     algebraic_matroid_nbc_pfd,
+    bkk_sparse_resultant_peel,
+    compute_bkk_mixed_volume,
 )
 from .baikov_blueprint_c import (
     baikov_blueprint_c_syzygies,
     baikov_maximal_cut_isp_syzygies,
     cut_induced_minor_lattice,
+    desnanot_jacobi_cut_syzygies,
     solve_baikov_maximal_cut_isp_laporta,
 )
 from .toric_tropical import (
@@ -219,11 +225,17 @@ __all__ = [
     "quadratic_galois_nbc_pfd",
     "quadratic_splitprime_galois_pfd",
     "kallen_landau_lift_pfd",
+    "pentagon_momentum_twistor_map",
+    "momentum_twistor_lift_pfd",
+    "conic_stereographic_lift_pfd",
     "tonelli_shanks_modp",
     "AlgebraicMatroid",
     "algebraic_matroid_nbc_pfd",
+    "compute_bkk_mixed_volume",
+    "bkk_sparse_resultant_peel",
     "cut_induced_minor_lattice",
     "baikov_blueprint_c_syzygies",
+    "desnanot_jacobi_cut_syzygies",
     "baikov_maximal_cut_isp_syzygies",
     "solve_baikov_maximal_cut_isp_laporta",
     "newton_polytope_normal_fan",

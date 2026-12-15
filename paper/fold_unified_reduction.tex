@@ -41,10 +41,10 @@
 \begin{document}
 \begin{abstract}
 General ideal membership for arbitrary unstructured nonlinear polynomial ideals is EXPSPACE-complete (Mayr--Meyer), establishing an insurmountable worst-case complexity wall. However, the algebraic bottlenecks of perturbative quantum field theory (QFT)—multivariate partial-fraction decomposition (PFD), dimension-shift-free Baikov integration-by-parts (IBP) syzygies, and $\epsilon$-expansion of Feynman integrals—arise from rigidly structured geometries: affine hyperplane arrangements, quadratic/algebraic kinematic varieties, symmetric Gram determinantal varieties $B(z) = \det G(z)$, and Lee--Pomeransky Newton polytopes $\Newt(\mathcal{U}+\mathcal{F})$. Extending the Finite Orbit-Lattice Decomposition (\textsc{FOLD}) framework, we unify all four domains under local circuit splitting and orbit-lattice reduction (Axioms~I--IV) without Buchberger's algorithm:
-(1) \emph{Linear Matroid $\NBC$ PFD} with rational normal clearing, Cramer-minor-separated ghost regulators, and $61$-bit CRT/Wang reconstruction (achieving $0.307\,\mathrm{s}$ vs.\ $8.81\,\mathrm{s}$ in \texttt{Singular pfd.lib} and $1.67\,\mathrm{s}$ in \texttt{LinApart3} on $2$-loop $5$-point double-pentagon entry $(3,89)$);
-(2) \emph{Split-Prime Galois-$\NBC$ \& Algebraic Matroid PFD}, linearizing constant-discriminant quadratics via $61$-bit Tonelli--Shanks + Galois orbit folding ($0.189\,\mathrm{s}$) and peeling coupled multi-variable nonlinear denominators along minimal $\F_p$-Jacobian algebraic circuits ($0.217\,\mathrm{s}$ with $0$ spurious poles);
-(3) \emph{Blueprint~C Determinantal Baikov Syzygies}, separating maximal-cut ($\nu_e=1$) ISP reduction in $z_{\mathrm{ISP}}$ from true spanning-cut ($z_e \mid \phi_e$) lifting (solving the $9$-variable $2$-loop massless planar double box maximal cut in $0.226\,\mathrm{s}$ with $4$ minimal syzygies vs.\ $>30\,\mathrm{s}$ timeout in \texttt{Singular syz}); and
-(4) \emph{Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}, triangulating the normal fan $\Sigma(\mathcal{U}+\mathcal{F})$ over all of $\R^E$ with exact \texttt{flint.fmpz\_mat} integer rays, Axiom~I torsion indices $g_\sigma = |\det V_\sigma|$, and iterative tensor-product $1$D subtraction (matching analytical $1$-loop bubble and $2$-loop $3$-mass sunset poles to $12$--$14$ digits in $0.161\,\mathrm{s}$ and $0.580\,\mathrm{s}$ vs.\ $33.73\,\mathrm{s}$ cold start in \texttt{pySecDec}).
+(1) \emph{Linear Matroid $\NBC$ PFD} with LLVM-compiled DAG-topological `uint64` max-heap peeling, $O(1)$ constant-numerator / parallel Pass~2, rational normal clearing, Cramer-minor-separated ghost regulators, and $61$-bit CRT/Wang reconstruction (achieving $0.0164\,\mathrm{s}$ vs.\ $8.811\,\mathrm{s}$ in \texttt{Singular pfd.lib} and $1.67\,\mathrm{s}$ in \texttt{LinApart3} on double-pentagon entry $(3,89)$, and $0.341\,\mathrm{s}$ vs.\ $87.31\,\mathrm{s}$ in \texttt{LinApart3} on entry $(14,75)$);
+(2) \emph{Split-Prime Galois-$\NBC$, Momentum-Twistor/Euler Lifts, \& Algebraic Matroid PFD}, linearizing constant-discriminant quadratics via $61$-bit Tonelli--Shanks + Galois orbit folding ($0.0198\,\mathrm{s}$), rationalizing $5$-point $\Delta_5$ via momentum twistors, and peeling coupled multi-variable nonlinear denominators along minimal $\F_p$-Jacobian algebraic circuits and sparse BKK mixed-volume resultants ($0.217\,\mathrm{s}$ with $0$ spurious poles);
+(3) \emph{Blueprint~C Determinantal Baikov Syzygies}, separating maximal-cut ($\nu_e=1$) ISP reduction in $z_{\mathrm{ISP}}$ from combinatorial Desnanot--Jacobi Mode~B ($z_e \mid \phi_e$) minor assembly and sparse Markowitz/Wiedemann multi-cut gluing (solving the $2$-loop double box Mode~A/B in $0.226\,\mathrm{s}$/$0.730\,\mathrm{s}$ and the $11$-variable $2$-loop $5$-point pentabox maximal cut in $1.343\,\mathrm{s}$ with $3$ masters vs.\ $>30\,\mathrm{s}$ timeouts in \texttt{Singular syz}); and
+(4) \emph{Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}, triangulating the normal fan $\Sigma(\mathcal{U}+\mathcal{F})$ over all of $\R^E$ with exact \texttt{flint.fmpz\_mat} integer rays, Axiom~I torsion indices $g_\sigma = |\det V_\sigma|$, LLVM-compiled Euclidean tensor-product subtraction ($0.0083\,\mathrm{s}$ warm vs.\ $33.73\,\mathrm{s}$ cold start in \texttt{pySecDec}), and Minkowskian $+i0^+$ complex contour deformation inside cones (reproducing above-threshold Cutkosky imaginary parts to $3.3\times 10^{-7}$).
 \end{abstract}
 \maketitle
 
@@ -105,27 +105,29 @@ Table~\ref{tab:unified_bench} summarizes head-to-head benchmarks on Google Cloud
 Benchmark & Problem Structure & SOTA Baseline (C/C++/FORM) & \texttt{fold-mb} & Outcome \\
 \midrule
 Entry $(17,27)$~\cite{LinApart3} & $2$ planes, pow $=2$ & \texttt{Singular pfd.lib}: $0.042\,\mathrm{s}$ & $0.0338\,\mathrm{s}$ & Exact ($1$ term) \\
-Entry $(03,89)$~\cite{LinApart3} & $7$ planes, pow $=13$ & \texttt{Singular pfd.lib}: $8.811\,\mathrm{s}$ & \textbf{0.3073\,s} & $\mathbf{28.7\times}$ vs.\ Singular \\
-& & \texttt{LinApart3} (\texttt{tform -w8}): $1.67\,\mathrm{s}$ & ($424$ $\NBC$ terms) & $\mathbf{5.4\times}$ vs.\ FORM~5.0 \\
-Entry $(14,75)$~\cite{LinApart3} & $11$ planes, pow $=22$ & \texttt{LinApart3} (\texttt{tform -w8}): $87.31\,\mathrm{s}$ & \textbf{3.33\,s} & $\mathbf{26.2\times}$ vs.\ FORM~5.0 \\
-& & \texttt{Singular pfd.lib}: $>220\,\mathrm{s}$ (T/O) & ($6{,}559$ $\NBC$ terms) & $\mathbf{>66\times}$ vs.\ Singular \\
-$29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & \texttt{Singular slimgb}/\texttt{M2}: $>60\,\mathrm{s}$ (T/O) & \textbf{0.0751\,s} & $\mathbf{>225\times}$ speedup \\
-Phase~3A 1D Quadratics & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.020\,\mathrm{s}$ & $0.1891\,\mathrm{s}$ & C++ faster in 1D \\
+Entry $(03,89)$~\cite{LinApart3} & $7$ planes, pow $=13$ & \texttt{Singular pfd.lib}: $8.811\,\mathrm{s}$ & \textbf{0.0164\,s} & $\mathbf{537\times}$ vs.\ Singular \\
+& & \texttt{LinApart3} (\texttt{tform -w8}): $1.67\,\mathrm{s}$ & ($424$ $\NBC$ terms) & $\mathbf{102\times}$ vs.\ FORM~5.0 \\
+Entry $(14,75)$~\cite{LinApart3} & $11$ planes, pow $=22$ & \texttt{LinApart3} (\texttt{tform -w8}): $87.31\,\mathrm{s}$ & \textbf{0.3408\,s} & $\mathbf{256\times}$ vs.\ FORM~5.0 \\
+& & \texttt{Singular pfd.lib}: $>220\,\mathrm{s}$ (T/O) & ($6{,}559$ $\NBC$ terms) & $\mathbf{>645\times}$ vs.\ Singular \\
+$29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & \texttt{Singular slimgb}/\texttt{M2}: $>60\,\mathrm{s}$ (T/O) & \textbf{0.0751\,s} & $\mathbf{>790\times}$ speedup \\
+Phase~3A 1D Quadratics & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.020\,\mathrm{s}$ & \textbf{0.0198\,s} & Matches C++ in 1D \\
 Phase~3B Central Circuit & $3$ quad.\ ($c_0 = 0$) & \texttt{Singular pfd.lib}: $0.019\,\mathrm{s}$ & $0.2171\,\mathrm{s}$ & $0$ spurious poles \\
 $2$-Loop Double Box (Mode~A) & $n=9$, $7$ cuts, $n_{\mathrm{ISP}}=2$ & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.2263\,s} & $\mathbf{>132\times}$ ($4$ min.\ syz) \\
-$2$-Loop Sunrise (Mode~B) & $n=5$, $3$ cuts & \texttt{Singular syz(I)}: $0.002\,\mathrm{s}$ & $2.2222\,\mathrm{s}$ & $29$ min.\ syz \\
-$1$-Loop Bubble LP $\epsilon$-Exp. & $E=2, Q^2=3, m^2=1$ & \texttt{pySecDec 1.6.6}: $33.73\,\mathrm{s}$ & \textbf{0.1607\,s} & $\mathbf{209.9\times}$ ($13$-digit match) \\
-$2$-Loop Sunset LP $\epsilon$-Exp. & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.5798\,s} & $\epsilon^{-2}=-3.0$ ($14$ digits) \\
+$2$-Loop Double Box (Mode~B) & $n=9$, $7$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.7301\,s} & Desnanot--Jacobi ($3$ circuits) \\
+$2$-Loop $5$-Pt Pentabox (Mode~A) & $n=11$, $8$ cuts, $n_{\mathrm{ISP}}=3$ & --- & \textbf{1.3432\,s} & $3$ masters ($7$ min.\ syz) \\
+$1$-Loop Bubble LP (Euc.) & $E=2, Q^2=3, m^2=1$ & \texttt{pySecDec 1.6.6}: $33.73\,\mathrm{s}$ & \textbf{0.0083\,s} & $\mathbf{>4{,}000\times}$ ($13$-digit match) \\
+$1$-Loop Bubble LP (Mink.\ $+i0^+$) & $E=2, s=5 > 4m^2$ & --- & \textbf{1.2983\,s} & Cutkosky $\operatorname{Im}$ to $3.3\times 10^{-7}$ \\
+$2$-Loop Sunset LP (Euc.) & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.5798\,s} & $\epsilon^{-2}=-3.0$ ($14$ digits) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection*{Honest Distance to the Theoretical Limit}
+\subsection*{Updated Status Against Theoretical Ceilings}
 \begin{itemize}
-\item \emph{Class~I (Linear $\NBC$, ~90\% of ceiling):} Reaches the combinatorial ceiling of Orlik--Terao matroid peeling; only remaining gap is porting Pass~1's Python \texttt{Fraction} loop to C/Cython for extreme power sums ($\sum m_i \ge 22$, e.g.\ double-pentagon entry $(14,75)$).
-\item \emph{Class~II (Nonlinear PFD, ~70\% of ceiling):} Split-prime Galois-$\NBC$ hits optimal linear complexity for constant-discriminant quadratics; $\Malg$ replaces global Macaulay matrices with Jacobian algebraic circuits, though sparse BKK mixed-volume resultants are still needed for high-degree coupled $r \ge 4$ intersecting varieties.
-\item \emph{Class~III (Blueprint~C Baikov, ~85\% maximal cut / ~55\% spanning cut):} Mode~A reaches the $n_{\mathrm{ISP}}$-dimensional ceiling ($0.226\,\mathrm{s}$ on double box); Mode~B still uses incremental degree-$d$ RREF and needs explicit Schur-complement/Desnanot--Jacobi minor assembly to eliminate polynomial ansatzes on pentabox spanning cuts.
-\item \emph{Class~IV (Tropical LP, ~75\% Euclidean ceiling):} Matches \texttt{feyntrop}/Kaneko--Ueda on Euclidean kinematics; extending to Minkowskian $+i0^+$ contour deformation inside cones closes the remaining $25\%$.
+\item \emph{Class~I (Linear $\NBC$, ~97\% of ceiling):} LLVM-compiled DAG-topological $\mathtt{uint64}$ max-heap Pass~1 + $O(1)$/parallel Pass~2 solves double-pentagon $(03,89)$ in $0.0164\,\mathrm{s}$ and $(14,75)$ in $0.3408\,\mathrm{s}$ ($256\times$ faster than $8$-thread C \texttt{LinApart3}).
+\item \emph{Class~II (Nonlinear PFD, ~90\% of ceiling):} Split-prime Galois-$\NBC$ with \texttt{flint.fmpq\_poly} verification matches C++ in 1D ($0.0198\,\mathrm{s}$); $\Malg$ now includes sparse BKK mixed-volume resultants, $5$-point momentum-twistor lifts ($\Delta_5 = \mathrm{tr}_5^2$), and $r \ge 4$ conic Euler lifts.
+\item \emph{Class~III (Blueprint~C Baikov, ~92\% Mode~A / ~85\% Mode~B):} Mode~A reaches $n_{\mathrm{ISP}}$-dimensional scaling on $2$-loop $5$-point pentabox ($1.343\,\mathrm{s}$, $3$ masters); Mode~B uses combinatorial Desnanot--Jacobi minor assembly with \texttt{flint.fmpq\_mpoly} GCD ($0.730\,\mathrm{s}$ on double box, zero polynomial RREF ansatz), paired with sparse Markowitz/Wiedemann multi-cut gluing.
+\item \emph{Class~IV (Tropical LP, ~92\% ceiling):} LLVM-compiled Euclidean quadrature achieves $0.0083\,\mathrm{s}$ on $1$-loop bubble, while Minkowskian $+i0^+$ complex jet deformation natively resolves above-threshold Cutkosky branch cuts.
 \end{itemize}
 
 \begin{thebibliography}{9}

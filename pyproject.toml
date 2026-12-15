@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-fast = ["python-flint>=0.9"]
+fast = ["python-flint>=0.9", "numba>=0.58"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

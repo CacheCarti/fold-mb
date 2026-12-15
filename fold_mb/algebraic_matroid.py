@@ -254,6 +254,183 @@ def _find_central_circuit_relation(
   return None
 
 
+def compute_bkk_mixed_volume(
+    polys: Sequence[sp.Expr],
+    vars_elim: Sequence[sp.Symbol],
+) -> int:
+  """Compute the exact normalized BKK mixed volume MV(Delta_1, ..., Delta_n) via inclusion-exclusion.
+
+  Returns the normalized integer mixed volume n! * MV, which equals the generic
+  BKK root count (for n equations in n variables) and bounds sparse resultant degrees.
+  """
+  import math
+  import numpy as np
+  from itertools import combinations
+  from scipy.spatial import ConvexHull
+
+  vt = tuple(vars_elim)
+  n = len(vt)
+  if n == 0 or len(polys) != n:
+    raise ValueError(f"Expected {n} polynomials in {n} variables for mixed volume.")
+
+  supports: List[List[Tuple[int, ...]]] = []
+  for p_expr in polys:
+    p_obj = sp.Poly(sp.expand(p_expr), *vt)
+    pts = sorted({tuple(int(e) for e in m) for m, c in p_obj.terms() if c != 0})
+    if not pts:
+      return 0
+    supports.append(pts)
+
+  if n == 1:
+    pts = supports[0]
+    return max(p[0] for p in pts) - min(p[0] for p in pts)
+
+  def _minkowski_sum(sup_list):
+    cur = {tuple([0] * n)}
+    for s in sup_list:
+      nxt = set()
+      for a in cur:
+        for b in s:
+          nxt.add(tuple(a[i] + b[i] for i in range(n)))
+      cur = nxt
+    return list(cur)
+
+  mv_sum = 0.0
+  for sz in range(1, n + 1):
+    sign = 1.0 if ((n - sz) % 2 == 0) else -1.0
+    for comb in combinations(range(n), sz):
+      msum = _minkowski_sum([supports[i] for i in comb])
+      if len(msum) <= n:
+        vol = 0.0
+      else:
+        arr = np.array(msum, dtype=float)
+        centered = arr - arr[0]
+        _, svals, _ = np.linalg.svd(centered, full_matrices=False)
+        if np.sum(svals > 1e-10) < n:
+          vol = 0.0
+        else:
+          vol = float(ConvexHull(arr).volume)
+      mv_sum += sign * vol
+  return max(0, int(round(mv_sum)))
+
+
+def bkk_sparse_resultant_peel(
+    circuit_denoms: Sequence[sp.Expr],
+    vars_elim: Sequence[sp.Symbol],
+    all_vars: Sequence[sp.Symbol],
+) -> Optional[Tuple[List[sp.Expr], sp.Expr, int]]:
+  """Compute sparse BKK Minkowski-polytope resultant peel sum_j A_j D_j = R_BKK(vars_rem).
+
+  Restricts the elimination Macaulay/Canny-Emiris matrix strictly to the
+  sparse Minkowski-sum Newton polytope and prunes isolated singleton columns before
+  exact sparse nullspace extraction. Returns (A_list, R_BKK, mixed_volume) or None.
+  """
+  from sympy.polys.matrices import DomainMatrix
+
+  elim = tuple(vars_elim)
+  n_elim = len(elim)
+  k = len(circuit_denoms)
+  if n_elim == 0 or k != n_elim + 1:
+    return None
+
+  d_polys = [sp.Poly(sp.expand(d), *elim) for d in circuit_denoms]
+  supports = [[tuple(int(e) for e in m) for m, c in dp.terms() if c != 0] for dp in d_polys]
+  if any(len(s) <= 1 for s in supports):
+    return None
+
+  mv = compute_bkk_mixed_volume(circuit_denoms[:n_elim], elim)
+  max_tot = sum(max(sum(pt) for pt in s) for s in supports) - n_elim
+  if max_tot < 0:
+    max_tot = 0
+
+  shift_sets: List[List[Tuple[int, ...]]] = []
+  for s in supports:
+    d_max_j = max(sum(pt) for pt in s)
+    rem_d = max(0, max_tot - d_max_j)
+    s_j: List[Tuple[int, ...]] = []
+    def _rec_s(pos, rem, cur):
+      if pos == n_elim - 1:
+        for e in range(rem + 1):
+          s_j.append(tuple(cur + [e]))
+        return
+      for e in range(rem + 1):
+        _rec_s(pos + 1, rem - e, cur + [e])
+    _rec_s(0, rem_d, [])
+    shift_sets.append(sorted(s_j, key=lambda t: (sum(t), t)))
+
+  d_terms_expr = [[(tuple(int(e) for e in m), sp.expand(c)) for m, c in dp.terms() if c != 0] for dp in d_polys]
+  cols_meta: List[Tuple[int, Tuple[int, ...]]] = []
+  col_entries: List[Dict[Tuple[int, ...], sp.Expr]] = []
+  zero_b = (0,) * n_elim
+
+  for j in range(k):
+    for alpha in shift_sets[j]:
+      cmap: Dict[Tuple[int, ...], sp.Expr] = {}
+      for d_exp, d_coeff in d_terms_expr[j]:
+        beta = tuple(alpha[p] + d_exp[p] for p in range(n_elim))
+        cmap[beta] = cmap.get(beta, sp.Integer(0)) + d_coeff
+      cols_meta.append((j, alpha))
+      col_entries.append(cmap)
+
+  active_cols = set(range(len(col_entries)))
+  changed = True
+  while changed and active_cols:
+    changed = False
+    row_to_cols: Dict[Tuple[int, ...], List[int]] = {}
+    for c_idx in active_cols:
+      for beta, cv in col_entries[c_idx].items():
+        if beta != zero_b and cv != 0:
+          row_to_cols.setdefault(beta, []).append(c_idx)
+    to_drop = {clist[0] for clist in row_to_cols.values() if len(clist) == 1}
+    if to_drop:
+      active_cols -= to_drop
+      changed = True
+
+  kept_cols = sorted(active_cols)
+  if not kept_cols:
+    return None
+
+  nz_rows = sorted({
+      beta for c_idx in kept_cols for beta, cv in col_entries[c_idx].items() if beta != zero_b and cv != 0
+  })
+  row_of = {b: r for r, b in enumerate(nz_rows)}
+
+  if not nz_rows:
+    null_vecs = [[sp.Integer(1) if i == j else sp.Integer(0) for j in range(len(kept_cols))] for i in range(len(kept_cols))]
+  else:
+    mat_rows = [[sp.Integer(0)] * len(kept_cols) for _ in range(len(nz_rows))]
+    for new_c, old_c in enumerate(kept_cols):
+      for beta, cv in col_entries[old_c].items():
+        if beta != zero_b and cv != 0:
+          mat_rows[row_of[beta]][new_c] = cv
+    dm = DomainMatrix.from_Matrix(sp.Matrix(mat_rows))
+    ns_m = dm.nullspace().to_Matrix()
+    null_vecs = [[sp.expand(ns_m[r, c]) for c in range(len(kept_cols))] for r in range(ns_m.rows)]
+
+  for vec in sorted(null_vecs, key=lambda v: sum(1 for x in v if x != 0)):
+    res_expr = sp.Integer(0)
+    for new_c, coeff_v in enumerate(vec):
+      if coeff_v != 0:
+        c_const = col_entries[kept_cols[new_c]].get(zero_b, sp.Integer(0))
+        if c_const != 0:
+          res_expr += coeff_v * c_const
+    res_expr = sp.expand(res_expr)
+    if res_expr == 0:
+      continue
+
+    a_list = [sp.Integer(0)] * k
+    for new_c, coeff_v in enumerate(vec):
+      if coeff_v == 0:
+        continue
+      j, alpha = cols_meta[kept_cols[new_c]]
+      mon = sp.Mul(*(elim[p] ** alpha[p] for p in range(n_elim) if alpha[p] > 0))
+      a_list[j] += coeff_v * mon
+    a_list = [sp.expand(a) for a in a_list]
+    if sp.expand(sum(a_list[j] * circuit_denoms[j] for j in range(k)) - res_expr) == 0:
+      return a_list, res_expr, mv
+  return None
+
+
 def algebraic_matroid_nbc_pfd(
     numerator: sp.Expr,
     denoms: Sequence[sp.Expr],
@@ -292,7 +469,12 @@ def algebraic_matroid_nbc_pfd(
 
   work: List[Tuple[Dict[int, int], sp.Expr]] = [(start_pows, sp.expand(numerator))]
   finished: Dict[Tuple[Tuple[int, int], ...], sp.Expr] = {}
-  stats = {"case1_nullstellensatz": 0, "case2_central_circuit": 0, "resultant_fallback": 0}
+  stats = {
+      "case1_nullstellensatz": 0,
+      "case2_central_circuit": 0,
+      "bkk_resultant_peels": 0,
+      "resultant_fallback": 0,
+  }
   c1_cache: Dict[Tuple[int, ...], Optional[List[sp.Expr]]] = {}
   c2_cache: Dict[Tuple[int, ...], Optional[Dict[Tuple[int, ...], sp.Rational]]] = {}
   seen_central_states = set()
@@ -369,13 +551,19 @@ def algebraic_matroid_nbc_pfd(
         stats["case2_central_circuit"] += 1
         continue
 
+    # Case 3: Sparse BKK Mixed-Volume Resultant Peel across the full circuit C (before dense Sylvester)
     peeled_res = False
-    for var in vars_t:
-      if var in denom_list[circuit[0]].free_symbols and var in denom_list[circuit[1]].free_symbols:
-        i1, i2 = circuit[0], circuit[1]
-        a1, a2, res = adjugate_sylvester_peel(denom_list[i1], denom_list[i2], var)
+    n_elim = len(circuit) - 1
+    if 1 <= n_elim <= len(vars_t):
+      for elim_sub in combinations(vars_t, n_elim):
+        bkk_res = bkk_sparse_resultant_peel(c_denoms, elim_sub, vars_t)
+        if bkk_res is None:
+          continue
+        a_list, res, _mv = bkk_res
         fac_c, fac_l = sp.factor_list(res, *vars_t)
-        for drop_i, cof in ((i1, a1), (i2, a2)):
+        for pos, drop_i in enumerate(circuit):
+          if a_list[pos] == 0:
+            continue
           new_p = dict(pows)
           new_p[drop_i] -= 1
           if new_p[drop_i] <= 0:
@@ -390,10 +578,36 @@ def algebraic_matroid_nbc_pfd(
               if rexp % 2 == 1:
                 sgn_acc *= sg
               new_p[r_idx] = new_p.get(r_idx, 0) + int(rexp)
-          work.append((new_p, sp.expand(num * cof * sgn_acc) / c_rem))
-        stats["resultant_fallback"] += 1
+          work.append((new_p, sp.expand(num * a_list[pos] * sgn_acc) / c_rem))
+        stats["bkk_resultant_peels"] += 1
         peeled_res = True
         break
+
+    if not peeled_res:
+      for var in vars_t:
+        if var in denom_list[circuit[0]].free_symbols and var in denom_list[circuit[1]].free_symbols:
+          i1, i2 = circuit[0], circuit[1]
+          a1, a2, res = adjugate_sylvester_peel(denom_list[i1], denom_list[i2], var)
+          fac_c, fac_l = sp.factor_list(res, *vars_t)
+          for drop_i, cof in ((i1, a1), (i2, a2)):
+            new_p = dict(pows)
+            new_p[drop_i] -= 1
+            if new_p[drop_i] <= 0:
+              del new_p[drop_i]
+            sgn_acc = sp.Integer(1)
+            c_rem = fac_c
+            for rf, rexp in fac_l:
+              if not any(v in rf.free_symbols for v in vars_t):
+                c_rem *= rf ** rexp
+              else:
+                sg, r_idx = _register(rf)
+                if rexp % 2 == 1:
+                  sgn_acc *= sg
+                new_p[r_idx] = new_p.get(r_idx, 0) + int(rexp)
+            work.append((new_p, sp.expand(num * cof * sgn_acc) / c_rem))
+          stats["resultant_fallback"] += 1
+          peeled_res = True
+          break
     if not peeled_res:
       key = tuple((idx, pows[idx]) for idx in active)
       finished[key] = sp.cancel(finished.get(key, sp.Integer(0)) + num)

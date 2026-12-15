@@ -75,7 +75,7 @@ class HyperplaneArrangement:
     self.circuits = []
     self.broken_circuits = []
     self._circuit_masks = []
-    if self.M <= 10:
+    if self.M <= 12:
       self._compute_all_circuits()
 
   def _add_circuit(self, sub, lam, delta_c):

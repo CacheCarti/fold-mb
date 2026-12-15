@@ -266,28 +266,56 @@ def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z):
     if val0 != 0:
       out[()] = val0
 
-  # Collect modular evaluations sequentially across PRIMES_61
+  # O(1) constant-numerator fast path: if num_poly is independent of vars_z, no chart substitution is needed
+  if not (num_poly.free_symbols & set(vars_z)):
+    num_exp = sp.expand(num_poly)
+    for supp_tuple, state_list in by_support.items():
+      if not supp_tuple:
+        continue
+      lbls = tuple(arr.labels[i] for i in supp_tuple)
+      for m, coeff in state_list:
+        key = (lbls, tuple(m[i] for i in supp_tuple))
+        val = coeff * num_exp if num_exp.is_number else sp.expand(coeff * num_exp)
+        if val != 0:
+          out[key] = out.get(key, sp.Integer(0)) + val
+    return {k: v for k, v in out.items() if v != 0}
+
+  # Collect modular evaluations (parallelized across 2 primes for large systems)
   prime_iter = iter(PRIMES_61)
   used_primes = []
   mod_results = []
 
+  def _eval_prime_safe(p):
+    try:
+      return p, _eval_pass2_single_prime(
+          arr, by_support, num_poly, all_params, vars_z, p
+      )
+    except ZeroDivisionError:
+      return p, None
+
   def _next_valid_modp():
     for p in prime_iter:
-      try:
-        res = _eval_pass2_single_prime(
-            arr, by_support, num_poly, all_params, vars_z, p
-        )
+      _, res = _eval_prime_safe(p)
+      if res is not None:
         return p, res
-      except ZeroDivisionError:
-        continue
     raise RuntimeError("Exhausted 61-bit prime pool during mod-p Pass 2")
 
-  p0, res0 = _next_valid_modp()
+  if len(nbc_m) >= 500:
+    from concurrent.futures import ThreadPoolExecutor
+
+    cands_p = [next(prime_iter), next(prime_iter)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+      futs = [pool.submit(_eval_prime_safe, pc) for pc in cands_p]
+      pair = [f.result() for f in futs]
+    valid = [(p, r) for p, r in pair if r is not None]
+    while len(valid) < 2:
+      valid.append(_next_valid_modp())
+    (p0, res0), (p_ver, res_ver) = valid[0], valid[1]
+  else:
+    p0, res0 = _next_valid_modp()
+    p_ver, res_ver = _next_valid_modp()
   used_primes.append(p0)
   mod_results.append(res0)
-
-  # Always pull at least one independent verification prime
-  p_ver, res_ver = _next_valid_modp()
 
   # Incremental CRT + Wang reconstruction
   crt_mod = p0
@@ -831,7 +859,7 @@ def reconstruct_nbc_blackbox(
 
 
 class SparseModPMatrix:
-  """CSR/CSC sparse matrix over F_p supporting O(nnz) matvec and rmatvec."""
+  """CSR/CSC sparse matrix over F_p supporting O(nnz) LLVM-compiled matvec and rmatvec."""
 
   def __init__(self, n_rows, n_cols, rows, p):
     self.n_rows = int(n_rows)
@@ -839,6 +867,8 @@ class SparseModPMatrix:
     self.p = int(p)
     self.rows = [{int(c): int(v) % self.p for c, v in r.items() if v % self.p != 0} for r in rows]
     self._cols = None
+    self._csr = None
+    self._csc = None
 
   @classmethod
   def from_dense(cls, dense_rows, p):
@@ -863,7 +893,54 @@ class SparseModPMatrix:
       self._cols = cols
     return self._cols
 
+  def _ensure_csr(self):
+    if self._csr is None:
+      import numpy as np
+
+      row_ptr = [0]
+      col_idx = []
+      vals = []
+      for r_dict in self.rows:
+        for c_j, val in r_dict.items():
+          col_idx.append(c_j)
+          vals.append(val)
+        row_ptr.append(len(col_idx))
+      self._csr = (
+          np.array(row_ptr, dtype=np.int64),
+          np.array(col_idx, dtype=np.int64),
+          np.array(vals, dtype=np.int64),
+      )
+    return self._csr
+
+  def _ensure_csc(self):
+    if self._csc is None:
+      import numpy as np
+
+      col_ptr = [0]
+      row_idx = []
+      vals = []
+      for c_dict in self.cols:
+        for r_i, val in c_dict.items():
+          row_idx.append(r_i)
+          vals.append(val)
+        col_ptr.append(len(row_idx))
+      self._csc = (
+          np.array(col_ptr, dtype=np.int64),
+          np.array(row_idx, dtype=np.int64),
+          np.array(vals, dtype=np.int64),
+      )
+    return self._csc
+
   def matvec(self, v):
+    try:
+      from ._accel import HAS_NUMBA, csr_matvec_modp_jit
+      if HAS_NUMBA and self.nnz >= 128:
+        import numpy as np
+        rp, ci, va = self._ensure_csr()
+        v_arr = np.asarray(v, dtype=np.int64)
+        return csr_matvec_modp_jit(self.n_rows, rp, ci, va, v_arr, self.p).tolist()
+    except Exception:
+      pass
     p = self.p
     out = [0] * self.n_rows
     for r_i, r_dict in enumerate(self.rows):
@@ -874,6 +951,15 @@ class SparseModPMatrix:
     return out
 
   def rmatvec(self, u):
+    try:
+      from ._accel import HAS_NUMBA, csr_matvec_modp_jit
+      if HAS_NUMBA and self.nnz >= 128:
+        import numpy as np
+        cp, ri, va = self._ensure_csc()
+        u_arr = np.asarray(u, dtype=np.int64)
+        return csr_matvec_modp_jit(self.n_cols, cp, ri, va, u_arr, self.p).tolist()
+    except Exception:
+      pass
     p = self.p
     out = [0] * self.n_cols
     for c_j, c_dict in enumerate(self.cols):
@@ -891,6 +977,13 @@ def berlekamp_massey_modp(seq, p):
   C = [c_0, c_1, ..., c_L] with c_0 = 1 such that sum_{j=0}^L c_j s_{k-j} = 0 mod p
   for all k >= L.
   """
+  try:
+    from ._accel import HAS_NUMBA, berlekamp_massey_modp_jit
+    if HAS_NUMBA and len(seq) >= 32:
+      import numpy as np
+      return berlekamp_massey_modp_jit(np.asarray(seq, dtype=np.int64), int(p)).tolist()
+  except Exception:
+    pass
   c = [1]
   b = [1]
   l_len = 0

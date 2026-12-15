@@ -141,8 +141,13 @@ def baikov_blueprint_c_syzygies(
     max_deg: int = 1,
     param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
     verify: bool = True,
+    method: str = "rref",
 ) -> Dict[str, object]:
   """Generate minimal-degree cut-compatible Baikov syzygies via Blueprint C orbit stratification."""
+  if method == "desnanot_jacobi":
+    return desnanot_jacobi_cut_syzygies(
+        g_mat, z_vars, n_loops, cut_indices, param_subs=param_subs, verify=verify
+    )
   t0 = time.perf_counter()
   z_vars = tuple(z_vars)
   n_z = len(z_vars)
@@ -533,5 +538,243 @@ def solve_baikov_maximal_cut_isp_laporta(
       "backend": "blueprint_c_maximal_cut_isp",
   }
 
+
+
+def _sparse_memo_det(mat_vals: List[List], rows: Tuple[int, ...], cols: Tuple[int, ...], cache: Dict, zero_val, one_val):
+  """Memoized sparse minor determinant (Laplace/Schur-complement with shared sub-minor cache)."""
+  key = (rows, cols)
+  if key in cache:
+    return cache[key]
+  k = len(rows)
+  if k == 0:
+    return one_val
+  if k == 1:
+    val = mat_vals[rows[0]][cols[0]]
+    cache[key] = val
+    return val
+  if k == 2:
+    r0, r1 = rows
+    c0, c1 = cols
+    val = mat_vals[r0][c0] * mat_vals[r1][c1] - mat_vals[r0][c1] * mat_vals[r1][c0]
+    cache[key] = val
+    return val
+
+  best_r_pos = 0
+  best_nnz = k + 1
+  for rp, r_idx in enumerate(rows):
+    nnz = sum(1 for c_idx in cols if mat_vals[r_idx][c_idx] != zero_val)
+    if nnz == 0:
+      cache[key] = zero_val
+      return zero_val
+    if nnz < best_nnz:
+      best_nnz = nnz
+      best_r_pos = rp
+      if nnz == 1:
+        break
+
+  r_piv = rows[best_r_pos]
+  rem_rows = rows[:best_r_pos] + rows[best_r_pos + 1 :]
+  acc = zero_val
+  for cp, c_idx in enumerate(cols):
+    entry = mat_vals[r_piv][c_idx]
+    if entry == zero_val:
+      continue
+    sub_d = _sparse_memo_det(mat_vals, rem_rows, cols[:cp] + cols[cp + 1 :], cache, zero_val, one_val)
+    if sub_d != zero_val:
+      term = entry * sub_d
+      acc = acc - term if ((best_r_pos + cp) % 2) else acc + term
+  cache[key] = acc
+  return acc
+
+
+def _sympy_to_flint_mpoly(expr: sp.Expr, ctx, sym_list: Sequence[sp.Symbol]):
+  import flint
+  if expr == 0:
+    return ctx.from_dict({})
+  p = sp.Poly(sp.expand(expr), *sym_list)
+  return ctx.from_dict({tuple(int(e) for e in m): flint.fmpq(int(sp.Rational(c).p), int(sp.Rational(c).q)) for m, c in p.terms()})
+
+
+def _flint_mpoly_to_sympy(mp, sym_list: Sequence[sp.Symbol]) -> sp.Expr:
+  if mp.is_zero():
+    return sp.Integer(0)
+  terms = []
+  for mon, cq in mp.to_dict().items():
+    num_c = int(cq.p)
+    den_c = int(cq.q)
+    facs = [sp.Integer(num_c)] if den_c == 1 else [sp.Rational(num_c, den_c)]
+    for idx, pw in enumerate(mon):
+      if pw == 1:
+        facs.append(sym_list[idx])
+      elif pw > 1:
+        facs.append(sym_list[idx] ** pw)
+    terms.append(facs[0] if len(facs) == 1 else sp.Mul(*facs, evaluate=False))
+  return terms[0] if len(terms) == 1 else sp.Add(*terms, evaluate=False)
+
+
+def desnanot_jacobi_cut_syzygies(
+    g_mat: sp.Matrix,
+    z_vars: Sequence[sp.Symbol],
+    n_loops: int,
+    cut_indices: Sequence[int],
+    param_subs: Optional[Dict[sp.Symbol, sp.Rational]] = None,
+    verify: bool = True,
+    seed: int = 2026,
+) -> Dict[str, object]:
+  """Mode B (Combinatorial Schur-Complement / Desnanot-Jacobi): Zero-RREF-ansatz cut syzygies.
+
+  Computes the algebraic matroid circuits of W_cut(z) = [psi^(g)_e|_{z_e=0}] via O(1)
+  F_p rank probing (flint.nmod_mat), then assembles exact polynomial cut syzygies purely
+  from memoized Desnanot-Jacobi / Laplace minors + multivariate GCD reduction — completely
+  bypassing degree-D_max polynomial ansatz RREF matrices.
+  """
+  import random
+
+  t0 = time.perf_counter()
+  z_vars = tuple(z_vars)
+  n_z = len(z_vars)
+  cut_list = tuple(sorted(cut_indices))
+  n_cut = len(cut_list)
+  sub = dict(param_subs or {})
+
+  gens = baikov_tangent_vectors(g_mat, z_vars, n_loops, verify=False)
+  n_gens = len(gens)
+  psi_sub = [[sp.expand(psi_vec[a].subs(sub)) for a in range(n_z)] for _, psi_vec, _ in gens]
+  psi0_sub = [sp.expand(psi_0.subs(sub)) for _, _, psi_0 in gens]
+
+  w_mat: List[List[sp.Expr]] = [
+      [sp.expand(psi_sub[g][e].subs(z_vars[e], 0)) for g in range(n_gens)]
+      for e in cut_list
+  ]
+
+  p0 = PRIMES_61[0]
+  rng = random.Random(seed)
+  z_sub_fp = {z: rng.randint(3, p0 - 3) for z in z_vars}
+
+  def _expr_modp(expr):
+    if expr == 0:
+      return 0
+    val = sp.Rational(expr.subs(z_sub_fp))
+    return (int(val.p) * pow(int(val.q) % p0, p0 - 2, p0)) % p0
+
+  w_fp = [[_expr_modp(w_mat[r][c]) for c in range(n_gens)] for r in range(n_cut)]
+  piv_cols, free_cols, _ = rref_nullspace_modp_flint(w_fp, n_gens, p0)
+
+  w_fp_t = [[w_fp[r][c] for r in range(n_cut)] for c in range(n_gens)]
+  piv_rows, _, _ = rref_nullspace_modp_flint(w_fp_t, n_cut, p0)
+
+  syzygies: List[Tuple[List[sp.Expr], sp.Expr]] = []
+  circuit_records: List[Tuple[int, ...]] = []
+  b_det = sp.expand(g_mat.subs(sub).det()) if (verify and n_z <= 5) else None
+  db_dz = [sp.diff(b_det, z) for z in z_vars] if b_det is not None else None
+
+  minor_cache: Dict = {}
+  use_flint_mp = HAS_FLINT_MODP and all(
+      c.is_Rational for row in w_mat for expr in row if expr != 0 for _, c in sp.Poly(expr, *z_vars).terms()
+  )
+  if use_flint_mp:
+    import flint
+    mp_ctx = flint.fmpq_mpoly_ctx.get(tuple(str(z) for z in z_vars), "degrevlex")
+    mp_zero = mp_ctx.from_dict({})
+    mp_one = mp_ctx.constant(1)
+    w_flint = [[_sympy_to_flint_mpoly(expr, mp_ctx, z_vars) for expr in row] for row in w_mat]
+    psi_flint = [[_sympy_to_flint_mpoly(expr, mp_ctx, z_vars) for expr in row] for row in psi_sub]
+    psi0_flint = [_sympy_to_flint_mpoly(expr, mp_ctx, z_vars) for expr in psi0_sub]
+
+  for f_col in free_cols:
+    cand_cols = list(piv_cols) + [f_col]
+    sub_fp = [[w_fp[r][c] for c in cand_cols] for r in piv_rows]
+    _, _, ns_c = rref_nullspace_modp_flint(sub_fp, len(cand_cols), p0)
+    if not ns_c:
+      continue
+    v_fp = ns_c[0]
+    circuit_cols = tuple(cand_cols[idx] for idx, val in enumerate(v_fp) if val != 0)
+    circuit_records.append(circuit_cols)
+
+    k_need = len(circuit_cols) - 1
+    if k_need == 0:
+      g_only = circuit_cols[0]
+      syzygies.append((list(psi_sub[g_only]), psi0_sub[g_only]))
+      continue
+
+    c_fp = [[w_fp[r][c] for r in piv_rows] for c in circuit_cols]
+    r_piv_local, _, _ = rref_nullspace_modp_flint(c_fp, len(piv_rows), p0)
+    use_rows = tuple(piv_rows[i] for i in r_piv_local[:k_need])
+
+    if use_flint_mp:
+      raw_mp = []
+      for pos in range(len(circuit_cols)):
+        cols_ex = circuit_cols[:pos] + circuit_cols[pos + 1 :]
+        det_m = _sparse_memo_det(w_flint, use_rows, cols_ex, minor_cache, mp_zero, mp_one)
+        raw_mp.append(-det_m if (pos % 2) else det_m)
+      nz_mp = [c for c in raw_mp if not c.is_zero()]
+      if not nz_mp:
+        continue
+      g_com = nz_mp[0]
+      for nxt in nz_mp[1:]:
+        g_com = g_com.gcd(nxt)
+      min_mp = [c / g_com if (not c.is_zero() and g_com != mp_one) else c for c in raw_mp]
+      # Scale by LCM of denominators and leading sign so integer coeffs are clean
+      all_dens = [int(cq.q) for c in min_mp if not c.is_zero() for cq in c.to_dict().values()]
+      lcm_d = sp.ilcm(*(all_dens or [1]))
+      phi_mp = [mp_zero] * n_z
+      phi0_mp = mp_zero
+      for g_idx, p_g in zip(circuit_cols, min_mp):
+        if p_g.is_zero():
+          continue
+        p_scaled = p_g * lcm_d
+        for a in range(n_z):
+          if not psi_flint[g_idx][a].is_zero():
+            phi_mp[a] = phi_mp[a] + p_scaled * psi_flint[g_idx][a]
+        if not psi0_flint[g_idx].is_zero():
+          phi0_mp = phi0_mp + p_scaled * psi0_flint[g_idx]
+      phi_vec = [_flint_mpoly_to_sympy(pm, z_vars) for pm in phi_mp]
+      phi_0 = _flint_mpoly_to_sympy(phi0_mp, z_vars)
+    else:
+      raw_coeffs = []
+      for pos in range(len(circuit_cols)):
+        cols_ex = circuit_cols[:pos] + circuit_cols[pos + 1 :]
+        det_m = _sparse_memo_det(w_mat, use_rows, cols_ex, minor_cache, sp.Integer(0), sp.Integer(1))
+        raw_coeffs.append(sp.expand(-det_m if (pos % 2) else det_m))
+      nz_c = [c for c in raw_coeffs if c != 0]
+      if not nz_c:
+        continue
+      g_common = sp.gcd_list(nz_c) if len(nz_c) > 1 else nz_c[0]
+      if g_common != 0 and g_common != 1:
+        min_coeffs = [sp.Poly(c, *z_vars).quo(sp.Poly(g_common, *z_vars)).as_expr() if c != 0 else sp.Integer(0) for c in raw_coeffs]
+      else:
+        min_coeffs = raw_coeffs
+      lcm_d = sp.ilcm(*[int(sp.fraction(sp.together(co))[1]) for co in min_coeffs if co != 0 and sp.fraction(sp.together(co))[1].is_Integer] or [1])
+      min_coeffs = [sp.expand(co * lcm_d) for co in min_coeffs]
+      phi_vec = [sp.Integer(0)] * n_z
+      phi_0 = sp.Integer(0)
+      for g_idx, p_g in zip(circuit_cols, min_coeffs):
+        if p_g == 0:
+          continue
+        for a in range(n_z):
+          phi_vec[a] = sp.expand(phi_vec[a] + p_g * psi_sub[g_idx][a])
+        phi_0 = sp.expand(phi_0 + p_g * psi0_sub[g_idx])
+
+    if verify:
+      if use_flint_mp:
+        for e in cut_list:
+          if any(mon[e] == 0 for mon in phi_mp[e].to_dict()):
+            raise RuntimeError(f"Desnanot-Jacobi cut divisibility failed on z_{e}.")
+      else:
+        for e in cut_list:
+          if sp.expand(phi_vec[e].subs(z_vars[e], 0)) != 0:
+            raise RuntimeError(f"Desnanot-Jacobi cut divisibility failed on z_{e}.")
+      if b_det is not None and sp.expand(sum(phi_vec[a] * db_dz[a] for a in range(n_z)) + phi_0 * b_det) != 0:
+        raise RuntimeError("Desnanot-Jacobi Baikov syzygy identity failed.")
+    syzygies.append((phi_vec, phi_0))
+
+  return {
+      "n_syzygies": len(syzygies),
+      "syzygies": syzygies,
+      "circuits": circuit_records,
+      "rank_w_cut": len(piv_cols),
+      "t_total": time.perf_counter() - t0,
+      "backend": "blueprint_c_desnanot_jacobi",
+  }
 
 

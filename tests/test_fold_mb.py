@@ -1672,6 +1672,164 @@ def test_phase3b_algebraic_matroid_nbc_pfd():
 
 
 
+def test_v15_accel_kernels_equiv_and_double_pentagon_03_89():
+  """Verify LLVM Numba Pass 1, CSR SparseModPMatrix, and entry (03, 89) exactness."""
+  from fold_mb.finite_field import PRIMES_61, SparseModPMatrix, berlekamp_massey_modp
+
+  # 1. Entry (03, 89): 7 hyperplanes, pow=13 -> 424 NBC terms, residual == 0
+  c2, c3, c4, c5 = sp.symbols("c2 c3 c4 c5")
+  d03 = [
+      ("D0", c2), ("D1", c3), ("D2", 1 + c2 - c4), ("D3", -1 + c3 + c4),
+      ("D4", -1 + c3 - c5), ("D5", c2 + c3 - c5), ("D6", c2 - c4 - c5),
+  ]
+  pw03 = (2, 1, 2, 3, 2, 1, 2)
+  nbc03, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), d03, (c2, c3, c4, c5), init_m=pw03, backend="modp")
+  assert len(nbc03) == 424
+  sub = {c2: sp.Rational(7, 3), c3: sp.Rational(11, 5), c4: sp.Rational(13, 7), c5: sp.Rational(17, 11)}
+  dv = {k: v.subs(sub) for k, v in dict(d03).items()}
+  orig = sp.Integer(1) / sp.Mul(*(dv[f"D{i}"] ** pw03[i] for i in range(7)))
+  rec = sum(
+      (v.subs(sub) if hasattr(v, "subs") else v) / sp.Mul(*(dv[l] ** p for l, p in zip(lbls, pows)))
+      for (lbls, pows), v in nbc03.items()
+  )
+  assert rec - orig == 0
+
+  # 2. CSR SparseModPMatrix (>=128 nnz triggers Numba CSR) & Berlekamp-Massey
+  p = PRIMES_61[0]
+  rows = [{j: (i + j + 1) for j in range(20) if (i + j) % 2 == 0} for i in range(20)]
+  smat = SparseModPMatrix(20, 20, rows, p)
+  v = [i * 1234567 + 3 for i in range(20)]
+  mv_jit = smat.matvec(v)
+  mv_ref = [sum(val * v[c] for c, val in r.items()) % p for r in smat.rows]
+  assert mv_jit == mv_ref
+  rmv_jit = smat.rmatvec(v)
+  rmv_ref = [sum(val * v[r] for r, val in c_d.items()) % p for c_d in smat.cols]
+  assert rmv_jit == rmv_ref
+  seq = [(pow(3, k, p) + 2 * pow(5, k, p)) % p for k in range(40)]
+  c_bm = berlekamp_massey_modp(seq, p)
+  assert len(c_bm) == 3  # deg 2 recurrence (t - 3)(t - 5)
+
+
+def test_v15_class4_minkowski_tropical_above_threshold():
+  """Verify Class IV Minkowski +i0^+ tropical contour deformation across physical threshold."""
+  import math
+  from scipy import integrate
+  from fold_mb.toric_tropical import tropical_lp_epsilon_eval
+
+  k1, p = sp.symbols("k1 p")
+  r0 = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: -3}, d0=4, order_eps=0, n_quad=16, signature="minkowski", deform_lambda=0.0)
+  r1 = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: -3}, d0=4, order_eps=0, n_quad=16, signature="minkowski", deform_lambda=0.3)
+  assert abs(r0["laurent"][-1] - 1.0) < 1e-11
+  assert abs(r1["laurent"][0] - r0["laurent"][0]) < 1e-10
+
+  rm = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 5}, d0=4, order_eps=0, n_quad=32, signature="minkowski", deform_lambda=2.5)
+  exact_re = -float(sp.EulerGamma) - integrate.quad(
+      lambda x: math.log(abs(1.0 - 5.0 * x * (1.0 - x))),
+      0.0, 1.0,
+      points=[0.5 * (1 - math.sqrt(0.2)), 0.5 * (1 + math.sqrt(0.2))],
+  )[0]
+  exact_im = math.pi * math.sqrt(1.0 - 4.0 / 5.0)
+  assert abs(rm["laurent"][-1] - 1.0) < 1e-12
+  assert abs(rm["laurent"][0] - complex(exact_re, exact_im)) < 1e-5
+
+
+def test_v15_class2_bkk_mixed_volume_and_twistor_euler_lifts():
+  """Verify Class II BKK mixed-volume resultants, 5-pt momentum-twistor lift, and r=4 conic Euler lift."""
+  from fold_mb.algebraic_matroid import bkk_sparse_resultant_peel, compute_bkk_mixed_volume
+  from fold_mb.linearizing_lift import (
+      conic_stereographic_lift_pfd,
+      momentum_twistor_lift_pfd,
+      pentagon_momentum_twistor_map,
+  )
+
+  x, y, z, w = sp.symbols("x y z w")
+  assert compute_bkk_mixed_volume([x**2 * y + 1, x * y**3 + 2], (x, y)) == 5
+  bkk = bkk_sparse_resultant_peel([x * y - 1, x**2 + z, y**2 + z], (x, y), (x, y, z))
+  assert bkk is not None
+  assert sp.expand(bkk[1] - (z**4 - 2 * z**2 + 1)) == 0 or sp.expand(bkk[1] + (z**4 - 2 * z**2 + 1)) == 0
+
+  s12, s23, s34, s45, s15 = sp.symbols("s12 s23 s34 s45 s15")
+  subs_tw, _, tr5_expr = pentagon_momentum_twistor_map((s12, s23, s34, s45, s15))
+  g4 = sp.Matrix([
+      [0, s12 / 2, (s45 - s12 - s23) / 2, (s23 - s45 - s15) / 2],
+      [s12 / 2, 0, s23 / 2, (s15 - s23 - s34) / 2],
+      [(s45 - s12 - s23) / 2, s23 / 2, 0, s34 / 2],
+      [(s23 - s45 - s15) / 2, (s15 - s23 - s34) / 2, s34 / 2, 0],
+  ])
+  assert sp.cancel(16 * g4.det().subs(subs_tw) - tr5_expr**2) == 0
+
+  tw_res = momentum_twistor_lift_pfd(s12 + s23, [s12, s23, s45, s15], (s12, s23, s34, s45, s15), verify=True)
+  assert tw_res["backend"] == "twistor_class1_nbc"
+
+  eu_res = conic_stereographic_lift_pfd(
+      x + w, [x**2 + y * z + w, x - y, y - z], (x, y, z, w), x, x**2 + y * z + w, verify=True
+  )
+  assert eu_res["terms"]
+
+
+def test_v15_class3_desnanot_jacobi_pentabox_and_sparse_gluing():
+  """Verify Desnanot-Jacobi Mode B syzygies, sparse Wiedemann gluing, and 2-loop 5-pt pentabox Mode A."""
+  from fold_mb.baikov_blueprint_c import (
+      baikov_blueprint_c_syzygies,
+      solve_baikov_maximal_cut_isp_laporta,
+  )
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products, solve_baikov_multicut_gluing
+
+  z1, z2, z3, z4, z5, z6, z7, z8, z9, s, t = sp.symbols("z1:10 s t")
+  g_dbox = gram_matrix_from_scalar_products(
+      2, 3, (z1, z2, z3, z4, z5, z6, z7, z8, z9),
+      {
+          (0, 0): z1, (0, 1): (z1 + z4 - z7) / 2, (0, 2): (z2 - z1) / 2,
+          (0, 3): (z3 - z2 - s) / 2, (0, 4): (z8 - z3 + s) / 2,
+          (1, 1): z4, (1, 2): (z9 - z4) / 2, (1, 3): (z5 - z9 - s) / 2, (1, 4): (z6 - z5 + s) / 2,
+          (2, 2): 0, (2, 3): s / 2, (2, 4): -(s + t) / 2, (3, 3): 0, (3, 4): t / 2, (4, 4): 0,
+      },
+  )
+  dj_db = baikov_blueprint_c_syzygies(
+      g_dbox, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      param_subs={s: 11, t: -3}, verify=True, method="desnanot_jacobi",
+  )
+  assert dj_db["backend"] == "blueprint_c_desnanot_jacobi"
+  assert dj_db["n_syzygies"] == 3
+
+  m1, m2 = sp.symbols("m1 m2")
+  g_bub = gram_matrix_from_scalar_products(1, 1, (z1, z2), {(0, 0): z1 + m1, (0, 1): (z2 + m2 - z1 - m1 - s) / 2, (1, 1): s})
+  mc_sp = solve_baikov_multicut_gluing(g_bub, (z1, z2), 1, (0, 1), {s: 11, m1: 2, m2: 3}, sparse=True)
+  mc_dn = solve_baikov_multicut_gluing(g_bub, (z1, z2), 1, (0, 1), {s: 11, m1: 2, m2: 3}, sparse=False)
+  assert mc_sp["reductions"] == mc_dn["reductions"]
+
+  z10, z11 = sp.symbols("z10 z11")
+  s12, s23, s34, s45, s15 = 1, 2, 3, 5, 7
+  p_dot = {
+      (0, 1): sp.Rational(s12, 2), (1, 2): sp.Rational(s23, 2), (2, 3): sp.Rational(s34, 2),
+      (0, 2): sp.Rational(s45 - s12 - s23, 2), (1, 3): sp.Rational(s15 - s23 - s34, 2),
+      (0, 3): sp.Rational(s23 - s45 - s15, 2),
+  }
+  k1p1 = (z1 - z2) / 2
+  k1p2 = (z2 - z3 + s12) / 2
+  k1p3 = (z3 - z4 + s45 - s12) / 2
+  k1p4 = (z9 - z1) / 2
+  k2p4 = (z6 - z5) / 2
+  k2p5 = (z7 - z6 - s45) / 2
+  k2p1 = (z5 - z10) / 2
+  k2p2 = (z10 - z11 + s12) / 2
+  k2p3 = -(k2p4 + k2p5) - k2p1 - k2p2
+  zv11 = (z1, z2, z3, z4, z5, z6, z7, z8, z9, z10, z11)
+  g_pb = gram_matrix_from_scalar_products(
+      2, 4, zv11,
+      {
+          (0, 0): z1, (0, 1): (z1 + z5 - z8) / 2, (0, 2): k1p1, (0, 3): k1p2, (0, 4): k1p3, (0, 5): k1p4,
+          (1, 1): z5, (1, 2): k2p1, (1, 3): k2p2, (1, 4): k2p3, (1, 5): k2p4,
+          (2, 2): 0, (2, 3): p_dot[(0, 1)], (2, 4): p_dot[(0, 2)], (2, 5): p_dot[(0, 3)],
+          (3, 3): 0, (3, 4): p_dot[(1, 2)], (3, 5): p_dot[(1, 3)],
+          (4, 4): 0, (4, 5): p_dot[(2, 3)], (5, 5): 0,
+      },
+  )
+  mc_pb = solve_baikov_maximal_cut_isp_laporta(g_pb, zv11, 2, (0, 1, 2, 3, 4, 5, 6, 7), {}, d_val=sp.Rational(17, 4), max_deg=2)
+  assert len(mc_pb["masters"]) == 3
+  assert mc_pb["n_syzygies"] == 7
+
+
 
 
 

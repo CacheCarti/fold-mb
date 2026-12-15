@@ -618,15 +618,47 @@ def quadratic_splitprime_galois_pfd(
         out_terms[((orig_i, s_pw),)] = ca * var_x + cb
 
       if verify:
-        recon = sp.Integer(0)
-        for key, val in out_terms.items():
-          if not key:
-            recon += val
-          else:
-            recon += val / sp.Mul(*(d_list[i] ** pw for i, pw in key))
-        orig_full = numerator / sp.Mul(*(d ** m for d, m in zip(d_list, m_list) if m > 0))
-        if sp.cancel(recon - orig_full) != 0:
-          raise RuntimeError("Phase 3A split-prime Galois PFD verification failed.")
+        try:
+          import flint
+          def _sp_to_fq(ex):
+            p_ex = sp.Poly(sp.expand(ex), var_x)
+            deg = max(0, p_ex.degree(var_x))
+            coeffs = [flint.fmpq(0)] * (deg + 1)
+            for (pw,), cv in p_ex.terms():
+              cq = sp.Rational(cv)
+              coeffs[pw] = flint.fmpq(int(cq.p), int(cq.q))
+            return flint.fmpq_poly(coeffs)
+
+          d_fqs = [_sp_to_fq(d) for d in d_list]
+          den_full = flint.fmpq_poly([1])
+          for i, m_i in enumerate(m_list):
+            if m_i > 0:
+              den_full *= d_fqs[i] ** m_i
+          recon_num = flint.fmpq_poly([0])
+          for key, val in out_terms.items():
+            v_fq = _sp_to_fq(val)
+            if not key:
+              recon_num += v_fq * den_full
+            else:
+              sub_den = flint.fmpq_poly([1])
+              for idx_d, pw in key:
+                sub_den *= d_fqs[idx_d] ** pw
+              quo_d, rem_d = divmod(den_full, sub_den)
+              if rem_d != flint.fmpq_poly([0]):
+                raise RuntimeError("Invalid denominator divisor during verification.")
+              recon_num += v_fq * quo_d
+          if recon_num != _sp_to_fq(numerator):
+            raise RuntimeError("Phase 3A split-prime Galois PFD verification failed.")
+        except ImportError:
+          recon = sp.Integer(0)
+          for key, val in out_terms.items():
+            if not key:
+              recon += val
+            else:
+              recon += val / sp.Mul(*(d_list[i] ** pw for i, pw in key))
+          orig_full = numerator / sp.Mul(*(d ** m for d, m in zip(d_list, m_list) if m > 0))
+          if sp.cancel(recon - orig_full) != 0:
+            raise RuntimeError("Phase 3A split-prime Galois PFD verification failed.")
 
       return {
           "terms": out_terms,
@@ -696,6 +728,193 @@ def kallen_landau_lift_pfd(
       "w_terms": scaled_w_terms,
       "w_denoms": res_w["denoms"],
       "backend": res_w.get("backend", "galois_nbc"),
+  }
+
+
+
+def pentagon_momentum_twistor_map(
+    s_vars: Sequence[sp.Symbol],
+    x_vars: Optional[Sequence[sp.Symbol]] = None,
+) -> Tuple[Dict[sp.Symbol, sp.Expr], Tuple[sp.Symbol, ...], sp.Expr]:
+  """5-point massless momentum-twistor lift (Hodges / Badger et al. 2018).
+
+  Maps (s12, s23, s34, s45, s15) -> rational expressions in (x1, x2, x3, x4, x5)
+  such that the pentagon Gram determinant Delta_5 = tr_5^2 becomes an exact square.
+  Returns (subs_map, x_vars_tuple, tr5_polynomial).
+  """
+  if len(s_vars) != 5:
+    raise ValueError("pentagon_momentum_twistor_map requires 5 Mandelstam invariants (s12, s23, s34, s45, s15).")
+  xv = tuple(x_vars) if x_vars is not None else sp.symbols("x_tw1:6")
+  if len(xv) != 5:
+    raise ValueError("x_vars must have length 5.")
+  x1, x2, x3, x4, x5 = xv
+  s12, s23, s34, s45, s15 = s_vars
+  subs_map = {
+      s12: x1,
+      s23: x1 * x4,
+      s34: x1 * (x2 * x3 * x5 - x2 * x3 + x3 * x4 + x4) / x2,
+      s45: x1 * x5,
+      s15: x1 * x3 * (x2 - x4 + x5),
+  }
+  tr5_expr = sp.expand(
+      x1**2 * (x2**2 * x3 * x5 - x2**2 * x3 + 2 * x2 * x3 * x4 + x2 * x4 - x3 * x4**2 + x3 * x4 * x5 - x4**2 + x4 * x5) / x2
+  )
+  return subs_map, xv, tr5_expr
+
+
+def momentum_twistor_lift_pfd(
+    numerator: sp.Expr,
+    denoms: Sequence[sp.Expr],
+    s_vars: Sequence[sp.Symbol],
+    init_m: Optional[Sequence[int]] = None,
+    x_vars: Optional[Sequence[sp.Symbol]] = None,
+    verify: bool = True,
+) -> Dict[str, object]:
+  """Lift a 5-point (r=5) rational/Delta_5 symbol-letter integrand via momentum twistors and decompose."""
+  from .algebraic_matroid import algebraic_matroid_nbc_pfd
+
+  m_list = [1] * len(denoms) if init_m is None else [int(m) for m in init_m]
+  subs_map, xv, tr5_expr = pentagon_momentum_twistor_map(s_vars, x_vars=x_vars)
+
+  expr_s = sp.expand(numerator) / sp.Mul(*(d ** m for d, m in zip(denoms, m_list) if m > 0))
+  expr_x = sp.cancel(expr_s.subs(subs_map))
+  num_x, den_x = sp.fraction(expr_x)
+  fac_const, fac_list = sp.factor_list(den_x, *xv)
+  x_denoms: List[sp.Expr] = []
+  x_pows: List[int] = []
+  for base, exp in fac_list:
+    if any(v in base.free_symbols for v in xv):
+      x_denoms.append(sp.expand(base))
+      x_pows.append(int(exp))
+    else:
+      fac_const *= base ** exp
+
+  # Separate linear forms vs nonlinear denominators; if all linear, delegate directly to Class I NBC!
+  all_linear = all(sp.Poly(d, *xv).total_degree() <= 1 for d in x_denoms)
+  if all_linear and x_denoms:
+    lin_forms = [(f"TW{i}", d) for i, d in enumerate(x_denoms)]
+    nbc_res, _, _, _ = fold_mb_nbc_reduce(sp.expand(num_x / fac_const), lin_forms, xv, init_m=tuple(x_pows), backend="modp")
+    out_terms = {}
+    lbl_to_idx = {f"TW{i}": i for i in range(len(x_denoms))}
+    for key, val in nbc_res.items():
+      if key in ((), ((), ())):
+        out_terms[()] = val
+      else:
+        out_terms[tuple((lbl_to_idx[l], p) for l, p in zip(*key))] = val
+    used_backend = "twistor_class1_nbc"
+  else:
+    out_terms, x_denoms, _ = algebraic_matroid_nbc_pfd(
+        sp.expand(num_x / fac_const), x_denoms, xv, init_m=x_pows, verify=False
+    )
+    used_backend = "twistor_algebraic_matroid"
+
+  if verify:
+    recon = sum(
+        val if not k else val / sp.Mul(*(x_denoms[i] ** pw for i, pw in k))
+        for k, val in out_terms.items()
+    )
+    if sp.cancel(recon - expr_x) != 0:
+      raise RuntimeError("Momentum-twistor lift PFD verification failed.")
+
+  return {
+      "terms": out_terms,
+      "x_denoms": x_denoms,
+      "x_vars": xv,
+      "subs_map": subs_map,
+      "tr5_expr": tr5_expr,
+      "backend": used_backend,
+  }
+
+
+def conic_stereographic_lift_pfd(
+    numerator: sp.Expr,
+    denoms: Sequence[sp.Expr],
+    vars_x: Sequence[sp.Symbol],
+    conic_var: sp.Symbol,
+    conic_poly: sp.Expr,
+    init_m: Optional[Sequence[int]] = None,
+    verify: bool = True,
+) -> Dict[str, object]:
+  """Multi-variable rationalizing stereographic/Euler lift for coupled r >= 4 quadratic letters.
+
+  Given a quadratic symbol letter D_c = a(x')*v^2 + b(x')*v + c(x') with a rationalizing
+  root or split point (or hyperbolic cross-term a*v^2 - (b_0 + ...)^2), applies the
+  stereographic/Euler birational map v -> u_lift so D_c factors completely over Q(vars_x),
+  then decomposes via Class I NBC or Class II AlgebraicMatroid NBC.
+  """
+  from .algebraic_matroid import algebraic_matroid_nbc_pfd
+
+  vars_t = tuple(vars_x)
+  m_list = [1] * len(denoms) if init_m is None else [int(m) for m in init_m]
+  p_c = sp.Poly(sp.expand(conic_poly), conic_var)
+  if p_c.degree(conic_var) != 2:
+    raise ValueError(f"conic_poly must have degree 2 in {conic_var}.")
+
+  a_c = sp.expand(p_c.coeff_monomial(conic_var**2))
+  b_c = sp.expand(p_c.coeff_monomial(conic_var))
+  c_c = sp.expand(p_c.coeff_monomial(sp.Integer(1)))
+
+  # Stereographic Euler map from a rational point or factorization:
+  # Try c_c == square or a_c == square -> Euler 1st/2nd substitution
+  u_sym = sp.Symbol(f"_u_{conic_var}")
+  sqrt_a = sp.sqrt(a_c)
+  sqrt_c = sp.sqrt(c_c)
+  if sp.expand(sqrt_a**2 - a_c) == 0 and not isinstance(sqrt_a, sp.Pow):
+    # Euler substitution 1: sqrt(a*v^2 + b*v + c) = sqrt_a * v + u -> v = (u^2 - c)/(b - 2*sqrt_a*u)
+    v_sub = sp.cancel((u_sym**2 - c_c) / (b_c - 2 * sqrt_a * u_sym))
+  elif sp.expand(sqrt_c**2 - c_c) == 0 and not isinstance(sqrt_c, sp.Pow):
+    # Euler substitution 2: sqrt(a*v^2 + b*v + c) = v * u + sqrt_c -> v = (2*sqrt_c*u - b)/(a - u^2)
+    v_sub = sp.cancel((2 * sqrt_c * u_sym - b_c) / (a_c - u_sym**2))
+  else:
+    # Rationalize discriminant via v = (-b + (u_1^2 - u_2^2)...) or midpoint shift
+    disc = sp.expand(b_c**2 - 4 * a_c * c_c)
+    raise ValueError(f"Conic {conic_poly} has no trivial Euler vertex; discriminant {disc} requires twistor/Kallen lift.")
+
+  lifted_vars = tuple(u_sym if v == conic_var else v for v in vars_t)
+  expr_orig = sp.expand(numerator) / sp.Mul(*(d**m for d, m in zip(denoms, m_list) if m > 0))
+  expr_u = sp.cancel(expr_orig.subs(conic_var, v_sub))
+  num_u, den_u = sp.fraction(expr_u)
+  fac_const, fac_list = sp.factor_list(den_u, *lifted_vars)
+  u_denoms: List[sp.Expr] = []
+  u_pows: List[int] = []
+  for base, exp in fac_list:
+    if any(v in base.free_symbols for v in lifted_vars):
+      u_denoms.append(sp.expand(base))
+      u_pows.append(int(exp))
+    else:
+      fac_const *= base**exp
+
+  if all(sp.Poly(d, *lifted_vars).total_degree() <= 1 for d in u_denoms) and u_denoms:
+    lin_forms = [(f"EU{i}", d) for i, d in enumerate(u_denoms)]
+    nbc_res, _, _, _ = fold_mb_nbc_reduce(sp.expand(num_u / fac_const), lin_forms, lifted_vars, init_m=tuple(u_pows), backend="modp")
+    out_terms = {}
+    lbl_to_idx = {f"EU{i}": i for i in range(len(u_denoms))}
+    for key, val in nbc_res.items():
+      if key in ((), ((), ())):
+        out_terms[()] = val
+      else:
+        out_terms[tuple((lbl_to_idx[l], p) for l, p in zip(*key))] = val
+    used_backend = "euler_class1_nbc"
+  else:
+    out_terms, u_denoms, _ = algebraic_matroid_nbc_pfd(
+        sp.expand(num_u / fac_const), u_denoms, lifted_vars, init_m=u_pows, verify=False
+    )
+    used_backend = "euler_algebraic_matroid"
+
+  if verify:
+    recon = sum(
+        val if not k else val / sp.Mul(*(u_denoms[i] ** pw for i, pw in k))
+        for k, val in out_terms.items()
+    )
+    if sp.cancel(recon - expr_u) != 0:
+      raise RuntimeError("Conic stereographic Euler lift PFD verification failed.")
+
+  return {
+      "terms": out_terms,
+      "lifted_denoms": u_denoms,
+      "lifted_vars": lifted_vars,
+      "v_substitution": v_sub,
+      "backend": used_backend,
   }
 
 

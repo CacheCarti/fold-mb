@@ -483,6 +483,33 @@ def _integrate_tropical_cone(
     a_exps.append(int(round(a_val)))
     b_exps.append(float(av_dot_w))
 
+  n_quad = len(nodes)
+  grid_sz = 1
+  for a_j in a_exps:
+    grid_sz *= n_quad if a_j > 0 else n_quad + (-a_j + 1)
+
+  if grid_sz <= 150000:
+    try:
+      from ._accel import HAS_NUMBA, integrate_tropical_cone_real_jit
+      if HAS_NUMBA:
+        min_pow = -sum(1 for a_j in a_exps if a_j <= 0) - 1
+        t_exps_arr = np.array([e for e, _ in t_terms], dtype=np.int64)
+        t_coeffs_arr = np.array([c for _, c in t_terms], dtype=np.float64)
+        a_arr = np.array(a_exps, dtype=np.int64)
+        b_arr = np.array(b_exps, dtype=np.float64)
+        res_arr = integrate_tropical_cone_real_jit(
+            n_dim, len(t_terms), t_exps_arr, t_coeffs_arr, a_arr, b_arr,
+            d0_half, np.asarray(nodes, dtype=np.float64), np.asarray(weights, dtype=np.float64),
+            min_pow, internal_max_pow,
+        )
+        return {
+            min_pow + idx: float(res_arr[idx]) * float(g_idx)
+            for idx in range(len(res_arr))
+            if abs(res_arr[idx]) > 1e-16
+        }
+    except Exception:
+      pass
+
   def _recurse(axis: int, y_fixed: Dict[int, float], diff_orders: Dict[int, int], diff_target: Tuple[int, ...]) -> Dict[int, float]:
     if axis == n_dim:
       tay = _taylor_multivar_g_pow(t_terms, y_fixed, diff_orders, d0_half, internal_max_pow)
@@ -543,6 +570,423 @@ def _integrate_tropical_cone(
   return {p: v * float(g_idx) for p, v in raw_ser.items()}
 
 
+def _gamma_laurent_series(a0: float, b_eps: float, max_pow: int) -> Dict[int, float]:
+  """Fast Laurent expansion of Gamma(a0 + b_eps * eps) up to eps^max_pow via scipy.special."""
+  from scipy.special import gamma as sp_gamma, polygamma
+
+  shift = 0
+  a_pos = a0
+  denom_factors: List[Tuple[float, float]] = []
+  while a_pos <= 0.5 and abs(a_pos - round(a_pos)) < 1e-12 and round(a_pos) <= 0:
+    denom_factors.append((a_pos, b_eps))
+    a_pos += 1.0
+    shift += 1
+
+  g0 = float(sp_gamma(a_pos))
+  ln_tay = {0: 0.0}
+  b_pow = b_eps
+  fact = 1.0
+  for k in range(1, max_pow + shift + 2):
+    fact *= float(k)
+    ln_tay[k] = float(polygamma(k - 1, a_pos)) * b_pow / fact
+    b_pow *= b_eps
+
+  lim = max_pow + shift + 1
+  exp_ser = {0: g0}
+  for k in range(1, lim + 1):
+    val = 0.0
+    for j in range(1, k + 1):
+      val += float(j) * ln_tay.get(j, 0.0) * exp_ser.get(k - j, 0.0)
+    exp_ser[k] = val / float(k)
+
+  res = exp_ser
+  for d_a, d_b in denom_factors:
+    inv_d = _ser_div_linear(int(round(d_a)), d_b, max_pow + shift)
+    res = _ser_mul(res, inv_d, max_pow + shift)
+  return {p: v for p, v in res.items() if p <= max_pow and abs(v) > 1e-16}
+
+
+def _inv_series(a: Dict[int, float], max_pow: int) -> Dict[int, float]:
+  """Invert a Laurent series starting at min_p (0 or -1)."""
+  min_p = min(a.keys())
+  c0 = a[min_p]
+  inv_c0 = 1.0 / c0
+  u = {p - min_p: -v * inv_c0 for p, v in a.items() if p > min_p}
+  out = {0: 1.0}
+  u_pow = {0: 1.0}
+  span = max_pow + abs(min_p) + 2
+  for _ in range(1, span + 1):
+    u_pow = _ser_mul(u_pow, u, span)
+    if not u_pow:
+      break
+    out = _ser_add(out, u_pow, span)
+  return {p - min_p: v * inv_c0 for p, v in out.items() if p - min_p <= max_pow and abs(v) > 1e-16}
+
+
+def _gamma_prefactor_series(d0: int, n_loops: int, nus: Sequence[sp.Expr], max_pow: int) -> Dict[int, float]:
+  """Compute Gamma(d/2) / (Gamma((L+1)*d/2 - sum nu) * prod Gamma(nu)) in O(0.05 ms)."""
+  from scipy.special import gamma as sp_gamma
+
+  nu_vals = [float(sp.N(nu)) for nu in nus]
+  g_num = _gamma_laurent_series(d0 / 2.0, -1.0, max_pow + 2)
+  g_den = _gamma_laurent_series((n_loops + 1) * d0 / 2.0 - sum(nu_vals), -(n_loops + 1), max_pow + 2)
+  inv_den = _inv_series(g_den, max_pow + 2)
+  nu_prod = 1.0
+  for nv in nu_vals:
+    nu_prod *= float(sp_gamma(nv))
+  res = _ser_mul(g_num, inv_den, max_pow)
+  return {p: v / nu_prod for p, v in res.items() if p <= max_pow and abs(v) > 1e-15}
+
+
+class _PolyJet:
+  """Truncated multivariate Taylor jet in active diff_vars with complex128 coeffs."""
+
+  __slots__ = ("bounds", "coeffs")
+
+  def __init__(self, bounds: Tuple[int, ...], coeffs: Optional[Dict[Tuple[int, ...], complex]] = None):
+    self.bounds = bounds
+    self.coeffs = coeffs if coeffs is not None else {}
+
+  @staticmethod
+  def const(bounds: Tuple[int, ...], val: complex) -> "_PolyJet":
+    if val == 0:
+      return _PolyJet(bounds, {})
+    return _PolyJet(bounds, {(0,) * len(bounds): complex(val)})
+
+  def __add__(self, other: "_PolyJet") -> "_PolyJet":
+    out = dict(self.coeffs)
+    for k, v in other.coeffs.items():
+      nv = out.get(k, 0j) + v
+      if abs(nv) > 1e-16:
+        out[k] = nv
+      elif k in out:
+        del out[k]
+    return _PolyJet(self.bounds, out)
+
+  def __sub__(self, other: "_PolyJet") -> "_PolyJet":
+    out = dict(self.coeffs)
+    for k, v in other.coeffs.items():
+      nv = out.get(k, 0j) - v
+      if abs(nv) > 1e-16:
+        out[k] = nv
+      elif k in out:
+        del out[k]
+    return _PolyJet(self.bounds, out)
+
+  def scale(self, s: complex) -> "_PolyJet":
+    if s == 0:
+      return _PolyJet(self.bounds, {})
+    return _PolyJet(self.bounds, {k: v * s for k, v in self.coeffs.items() if abs(v * s) > 1e-16})
+
+  def __mul__(self, other: "_PolyJet") -> "_PolyJet":
+    b = self.bounds
+    n = len(b)
+    out: Dict[Tuple[int, ...], complex] = {}
+    for k1, v1 in self.coeffs.items():
+      for k2, v2 in other.coeffs.items():
+        ks = tuple(k1[p] + k2[p] for p in range(n))
+        if all(ks[p] <= b[p] for p in range(n)):
+          out[ks] = out.get(ks, 0j) + v1 * v2
+    return _PolyJet(b, {k: v for k, v in out.items() if abs(v) > 1e-16})
+
+  def inv(self) -> "_PolyJet":
+    z = (0,) * len(self.bounds)
+    c0 = self.coeffs.get(z, 0j)
+    inv_c0 = 1.0 / c0
+    u = _PolyJet(self.bounds, {k: -v * inv_c0 for k, v in self.coeffs.items() if k != z})
+    acc = _PolyJet.const(self.bounds, 1.0)
+    upow = _PolyJet.const(self.bounds, 1.0)
+    for _ in range(sum(self.bounds)):
+      upow = upow * u
+      if not upow.coeffs:
+        break
+      acc = acc + upow
+    return acc.scale(inv_c0)
+
+  def exp(self) -> "_PolyJet":
+    import cmath
+
+    z = (0,) * len(self.bounds)
+    c0 = self.coeffs.get(z, 0j)
+    u = _PolyJet(self.bounds, {k: v for k, v in self.coeffs.items() if k != z})
+    acc = _PolyJet.const(self.bounds, 1.0)
+    upow = _PolyJet.const(self.bounds, 1.0)
+    fact = 1.0
+    for m in range(1, sum(self.bounds) + 1):
+      upow = upow * u
+      if not upow.coeffs:
+        break
+      fact *= float(m)
+      acc = acc + upow.scale(1.0 / fact)
+    return acc.scale(cmath.exp(c0))
+
+
+def _jet_det(mat: List[List[_PolyJet]]) -> _PolyJet:
+  n = len(mat)
+  b = mat[0][0].bounds
+  z = (0,) * len(b)
+  a = [[mat[i][j] for j in range(n)] for i in range(n)]
+  det = _PolyJet.const(b, 1.0)
+  for col in range(n):
+    piv = max(range(col, n), key=lambda r: abs(a[r][col].coeffs.get(z, 0j)))
+    if piv != col:
+      a[col], a[piv] = a[piv], a[col]
+      det = det.scale(-1.0)
+    piv_j = a[col][col]
+    det = det * piv_j
+    inv_p = piv_j.inv()
+    for r in range(col + 1, n):
+      fac = a[r][col] * inv_p
+      if fac.coeffs:
+        for c in range(col, n):
+          a[r][c] = a[r][c] - fac * a[col][c]
+  return det
+
+
+def _minkowski_eval_h_target(
+    signed_terms, d_shifted, n_shifted, nu_vals, n_dim, d0_half, internal_max_pow, deform_lambda,
+    y_fixed: Dict[int, float], diff_orders: Dict[int, int], diff_target: Tuple[int, ...],
+) -> Dict[int, complex]:
+  """Evaluate complex [y^diff_target] Laurent series of J(y) * G_def(y)^{-d0/2 + eps}."""
+  import cmath
+
+  dv = sorted(diff_orders.keys())
+  bounds = tuple(diff_orders[jv] for jv in dv)
+  zero_e = (0,) * len(bounds)
+
+  def _poly_to_jet(poly_list) -> _PolyJet:
+    out: Dict[Tuple[int, ...], complex] = {}
+    for y_exp, _, coeff in poly_list:
+      sub_e = tuple(y_exp[jv] for jv in dv)
+      if any(sub_e[p] > bounds[p] for p in range(len(dv))):
+        continue
+      rest = complex(coeff)
+      for j in range(n_dim):
+        if j not in diff_orders and y_exp[j] > 0:
+          rest *= y_fixed[j] ** y_exp[j]
+      if rest != 0:
+        out[sub_e] = out.get(sub_e, 0j) + rest
+    return _PolyJet(bounds, {k: v for k, v in out.items() if abs(v) > 1e-16})
+
+  d_jet = _poly_to_jet(d_shifted)
+  d_inv = d_jet.inv()
+  d_inv2 = d_inv * d_inv
+  n_jets = [_poly_to_jet(n_shifted[e]) for e in range(n_dim)]
+  eta_jets = [nj * d_inv for nj in n_jets]
+
+  jac_mat: List[List[_PolyJet]] = []
+  for e in range(n_dim):
+    row_j = []
+    for f in range(n_dim):
+      d_f_d = _poly_to_jet([(ye, am, cv * float(am[f])) for ye, am, cv in d_shifted if am[f] != 0])
+      d_f_ne = _poly_to_jet([(ye, am, cv * float(am[f])) for ye, am, cv in n_shifted[e] if am[f] != 0])
+      d_f_eta = (d_f_ne * d_jet - n_jets[e] * d_f_d) * d_inv2
+      entry = d_f_eta.scale(-1j * deform_lambda)
+      if e == f:
+        entry = _PolyJet.const(bounds, 1.0) + entry
+      row_j.append(entry)
+    jac_mat.append(row_j)
+
+  nu_eta = _PolyJet.const(bounds, 0.0)
+  for e in range(n_dim):
+    if nu_vals[e] != 0.0:
+      nu_eta = nu_eta + eta_jets[e].scale(-1j * deform_lambda * nu_vals[e])
+  j_jet = nu_eta.exp() * _jet_det(jac_mat)
+
+  g_jet = _PolyJet.const(bounds, 0.0)
+  for y_exp, a_m, coeff in signed_terms:
+    c_f = float(coeff)
+    sub_e = tuple(y_exp[jv] for jv in dv)
+    if any(sub_e[p] > bounds[p] for p in range(len(dv))):
+      continue
+    rest = c_f
+    for j in range(n_dim):
+      if j not in diff_orders and y_exp[j] > 0:
+        rest *= y_fixed[j] ** y_exp[j]
+    if rest == 0.0:
+      continue
+    ph = _PolyJet.const(bounds, 0.0)
+    for e in range(n_dim):
+      if a_m[e] != 0:
+        ph = ph + eta_jets[e].scale(-1j * deform_lambda * float(a_m[e]))
+    g_jet = g_jet + (_PolyJet(bounds, {sub_e: complex(rest)}) * ph.exp())
+
+  g0 = g_jet.coeffs.get(zero_e, 0j)
+  ln_g0 = cmath.log(g0)
+  g0_base = cmath.exp((-d0_half) * ln_g0)
+  base_eps = {0: g0_base}
+  cur_b = g0_base
+  for m in range(1, internal_max_pow + 1):
+    cur_b = cur_b * ln_g0 / float(m)
+    base_eps[m] = cur_b
+
+  if not dv:
+    j0 = j_jet.coeffs.get(zero_e, 0j)
+    return {p: j0 * v for p, v in base_eps.items() if abs(j0 * v) > 1e-16}
+
+  inv_g0 = 1.0 / g0
+  u_jet = _PolyJet(bounds, {k: v * inv_g0 for k, v in g_jet.coeffs.items() if k != zero_e})
+  g_pow_tay: Dict[Tuple[int, ...], Dict[int, complex]] = {zero_e: base_eps}
+  u_pow = _PolyJet.const(bounds, 1.0)
+  binom_eps: Dict[int, complex] = {0: 1.0}
+  for m in range(1, sum(bounds) + 1):
+    u_pow = u_pow * u_jet
+    if not u_pow.coeffs:
+      break
+    fac_m = {0: (-d0_half - float(m - 1)) / float(m), 1: 1.0 / float(m)}
+    nb: Dict[int, complex] = {}
+    for p1, v1 in binom_eps.items():
+      for p2, v2 in fac_m.items():
+        if p1 + p2 <= internal_max_pow:
+          nb[p1 + p2] = nb.get(p1 + p2, 0j) + v1 * v2
+    binom_eps = nb
+    term_eps: Dict[int, complex] = {}
+    for p1, v1 in base_eps.items():
+      for p2, v2 in binom_eps.items():
+        if p1 + p2 <= internal_max_pow:
+          term_eps[p1 + p2] = term_eps.get(p1 + p2, 0j) + v1 * v2
+    for se, cu in u_pow.coeffs.items():
+      cur_d = g_pow_tay.setdefault(se, {})
+      for ep, cv in term_eps.items():
+        cur_d[ep] = cur_d.get(ep, 0j) + cu * cv
+
+  out_ser: Dict[int, complex] = {}
+  for k_j, v_j in j_jet.coeffs.items():
+    rem_e = tuple(diff_target[p] - k_j[p] for p in range(len(dv)))
+    if all(x >= 0 for x in rem_e) and rem_e in g_pow_tay:
+      for ep, gv in g_pow_tay[rem_e].items():
+        out_ser[ep] = out_ser.get(ep, 0j) + v_j * gv
+  return {p: v for p, v in out_ser.items() if abs(v) > 1e-16}
+
+
+def _integrate_minkowski_cone(
+    cone_dict: Dict[str, object],
+    u_terms: List[Tuple[Tuple[int, ...], float]],
+    f_terms: List[Tuple[Tuple[int, ...], float]],
+    nu_vals: List[float],
+    n_dim: int,
+    d0_half: float,
+    nodes: np.ndarray,
+    weights: np.ndarray,
+    internal_max_pow: int,
+    deform_lambda: float,
+) -> Dict[int, complex]:
+  """Integrate one simplicial cone in Minkowski space with Borinsky +i0^+ contour deformation."""
+  a_v = cone_dict["vertex"]
+  rays = cone_dict["rays"]
+  g_idx = cone_dict["index_g"]
+  signed_terms = cone_dict["tilde_terms_signed"]
+
+  a_exps: List[int] = []
+  b_exps: List[float] = []
+  for j in range(n_dim):
+    nu_dot_w = sum(nu_vals[k] * rays[j][k] for k in range(n_dim))
+    av_dot_w = sum(a_v[k] * rays[j][k] for k in range(n_dim))
+    a_val = nu_dot_w - d0_half * av_dot_w
+    if abs(a_val - round(a_val)) > 1e-9:
+      raise ValueError("Non-integer propagator powers not supported in subtraction yet.")
+    a_exps.append(int(round(a_val)))
+    b_exps.append(float(av_dot_w))
+
+  d_raw: List[Tuple[Tuple[int, ...], Tuple[int, ...], float]] = []
+  for a_u, c_u in u_terms:
+    for k in range(n_dim):
+      a_uk = list(a_u)
+      a_uk[k] += 1
+      y_exp = tuple(sum(a_uk[p] * rays[j][p] for p in range(n_dim)) for j in range(n_dim))
+      d_raw.append((y_exp, tuple(a_uk), c_u))
+  for a_f, c_f in f_terms:
+    y_exp = tuple(sum(a_f[p] * rays[j][p] for p in range(n_dim)) for j in range(n_dim))
+    d_raw.append((y_exp, a_f, abs(c_f)))
+
+  v_min = tuple(min(y_exp[j] for y_exp, _, _ in d_raw) for j in range(n_dim))
+  d_shifted = [(tuple(y_exp[j] - v_min[j] for j in range(n_dim)), a_m, c_v) for y_exp, a_m, c_v in d_raw]
+
+  n_shifted: List[List[Tuple[Tuple[int, ...], Tuple[int, ...], float]]] = [[] for _ in range(n_dim)]
+  for a_f, c_f in f_terms:
+    y_exp = tuple(sum(a_f[p] * rays[j][p] for p in range(n_dim)) - v_min[j] for j in range(n_dim))
+    for e in range(n_dim):
+      if a_f[e] != 0:
+        n_shifted[e].append((y_exp, a_f, float(a_f[e]) * c_f))
+
+  def _c_add(a: Dict[int, complex], b: Dict[int, complex]) -> Dict[int, complex]:
+    out = dict(a)
+    for p, v in b.items():
+      if p <= internal_max_pow:
+        nv = out.get(p, 0j) + v
+        if abs(nv) > 1e-16:
+          out[p] = nv
+        elif p in out:
+          del out[p]
+    return out
+
+  def _c_mul(a: Dict[int, complex], b: Dict[int, complex]) -> Dict[int, complex]:
+    out: Dict[int, complex] = {}
+    for p1, v1 in a.items():
+      for p2, v2 in b.items():
+        if p1 + p2 <= internal_max_pow:
+          out[p1 + p2] = out.get(p1 + p2, 0j) + v1 * v2
+    return {p: v for p, v in out.items() if abs(v) > 1e-16}
+
+  def _rec(axis: int, y_fixed: Dict[int, float], diff_orders: Dict[int, int], diff_target: Tuple[int, ...]) -> Dict[int, complex]:
+    if axis == n_dim:
+      return _minkowski_eval_h_target(
+          signed_terms, d_shifted, n_shifted, nu_vals, n_dim, d0_half, internal_max_pow, deform_lambda,
+          y_fixed, diff_orders, diff_target,
+      )
+    a_j = a_exps[axis]
+    b_j = b_exps[axis]
+    if a_j > 0:
+      acc: Dict[int, complex] = {}
+      for y_nd, wt in zip(nodes, weights):
+        yf = dict(y_fixed)
+        yf[axis] = float(y_nd)
+        sub_s = _rec(axis + 1, yf, diff_orders, diff_target)
+        fac_s = _eval_y_beps_series(float(y_nd), b_j, internal_max_pow)
+        sc = (float(y_nd) ** (a_j - 1)) * float(wt)
+        acc = _c_add(acc, _c_mul(sub_s, {p: complex(v * sc) for p, v in fac_s.items()}))
+      return acc
+
+    k_sub = -a_j
+    d_list = sorted(diff_orders.keys())
+    f_tay: List[Dict[int, complex]] = []
+    for k in range(k_sub + 1):
+      if k == 0:
+        yf0 = dict(y_fixed)
+        yf0[axis] = 0.0
+        f_tay.append(_rec(axis + 1, yf0, diff_orders, diff_target))
+      else:
+        nd = dict(diff_orders)
+        nd[axis] = k
+        ndv = sorted(nd.keys())
+        nt = tuple(k if jv == axis else diff_target[d_list.index(jv)] for jv in ndv)
+        f_tay.append(_rec(axis + 1, dict(y_fixed), nd, nt))
+
+    pole_tot: Dict[int, complex] = {}
+    for k in range(k_sub + 1):
+      inv_p = _ser_div_linear(a_j + k, b_j, internal_max_pow)
+      pole_tot = _c_add(pole_tot, _c_mul(f_tay[k], {p: complex(v) for p, v in inv_p.items()}))
+
+    rem_acc: Dict[int, complex] = {}
+    for y_nd, wt in zip(nodes, weights):
+      yf = dict(y_fixed)
+      yf[axis] = float(y_nd)
+      fy = _rec(axis + 1, yf, diff_orders, diff_target)
+      sub_p: Dict[int, complex] = {}
+      yp = 1.0
+      for k in range(k_sub + 1):
+        sub_p = _c_add(sub_p, {p: v * yp for p, v in f_tay[k].items()})
+        yp *= float(y_nd)
+      diff_s = _c_add(fy, {p: -v for p, v in sub_p.items()})
+      fac_s = _eval_y_beps_series(float(y_nd), b_j, internal_max_pow)
+      sc = float(wt) * (float(y_nd) ** (a_j - 1))
+      rem_acc = _c_add(rem_acc, _c_mul(diff_s, {p: complex(v * sc) for p, v in fac_s.items()}))
+    return _c_add(pole_tot, rem_acc)
+
+  raw = _rec(0, {}, {}, ())
+  return {p: v * float(g_idx) for p, v in raw.items()}
+
+
 def tropical_lp_epsilon_eval(
     propagators: Sequence[Tuple[sp.Expr, sp.Expr, sp.Expr]],
     loop_momenta: Sequence[sp.Symbol],
@@ -550,28 +994,79 @@ def tropical_lp_epsilon_eval(
     d0: int = 4,
     order_eps: int = 0,
     n_quad: int = 16,
+    signature: str = "euclidean",
+    deform_lambda: float = 0.35,
 ) -> Dict[str, object]:
-  """Phase 1 Toric/Tropical FOLD Lee-Pomeransky epsilon-expander (Euclidean kinematics).
+  """Phase 1 Toric/Tropical FOLD Lee-Pomeransky epsilon-expander (Euclidean & Minkowskian +i0^+).
 
   Citing Kaneko-Ueda (2010) and Borinsky (feyntrop, 2023).
   """
   from .feynman_to_mb import symanzik_from_propagators
 
+  sig = signature.lower()
+  if sig not in ("euclidean", "minkowski"):
+    raise ValueError(f"Unknown signature {signature!r}; expected 'euclidean' or 'minkowski'.")
+
   u_poly, f_poly, alphas, nus, n_loops = symanzik_from_propagators(
-      loop_momenta, propagators, kin_subs=kin_subs, signature="euclidean"
+      loop_momenta, propagators, kin_subs=kin_subs, signature=sig
   )
+  if sig == "minkowski" and (n_loops % 2 == 1):
+    u_poly = sp.expand(-u_poly)
+    f_poly = sp.expand(-f_poly)
   nu_vals = [float(sp.N(nu)) for nu in nus]
   g_lp = sp.expand(u_poly + f_poly)
   for _, c in sp.Poly(g_lp, *alphas).terms():
     if c.free_symbols:
-      raise ValueError(f"tropical_lp_epsilon_eval requires numeric Euclidean kinematics; got {c}")
+      raise ValueError(f"tropical_lp_epsilon_eval requires numeric kinematics; got {c}")
 
-  cones = triangulate_normal_fan_exact(g_lp, alphas)
   n_dim = len(alphas)
   d0_half = d0 / 2.0
   gl_x, gl_w = np.polynomial.legendre.leggauss(n_quad)
   nodes = 0.5 * (gl_x + 1.0)
   weights = 0.5 * gl_w
+
+  if sig == "euclidean":
+    cones = triangulate_normal_fan_exact(g_lp, alphas)
+    n_max_div = max(
+        (
+            sum(
+                1 for j in range(n_dim)
+                if round(sum(nu_vals[k] * c["rays"][j][k] for k in range(n_dim)) - d0_half * sum(c["vertex"][k] * c["rays"][j][k] for k in range(n_dim))) <= 0
+            )
+            for c in cones
+        ),
+        default=0,
+    )
+    internal_max_pow = order_eps + n_max_div + 1
+    total_raw: Dict[int, float] = {}
+    for cone in cones:
+      c_ser = _integrate_tropical_cone(cone, nu_vals, n_dim, d0_half, nodes, weights, internal_max_pow)
+      total_raw = _ser_add(total_raw, c_ser, internal_max_pow)
+    pref_ser = _gamma_prefactor_series(d0, n_loops, nus, internal_max_pow)
+    final_laurent = _ser_mul(total_raw, pref_ser, order_eps)
+    final_laurent = {p: v for p, v in final_laurent.items() if p <= order_eps and abs(v) > 1e-12}
+    return {
+        "laurent": final_laurent,
+        "n_cones": len(cones),
+        "cone_indices_g": [c["index_g"] for c in cones],
+        "signature": sig,
+        "references": "Kaneko-Ueda (2010); Borinsky feyntrop (2023)",
+    }
+
+  f_terms = [(tuple(int(e) for e in m), float(sp.N(c))) for m, c in sp.Poly(f_poly, *alphas).terms() if c != 0]
+  u_terms = [(tuple(int(e) for e in m), float(sp.N(c))) for m, c in sp.Poly(u_poly, *alphas).terms() if c != 0]
+  g_pos_poly = sp.expand(
+      sum(abs(c) * sp.Mul(*(alphas[k] ** e[k] for k in range(n_dim))) for e, c in u_terms + f_terms)
+  )
+  cones = triangulate_normal_fan_exact(g_pos_poly, alphas)
+  signed_terms = [(e, sp.Float(c)) for e, c in u_terms + f_terms]
+  for cone in cones:
+    a_v = cone["vertex"]
+    r_set = cone["rays"]
+    cone["tilde_terms_signed"] = [
+        (tuple(sum((a_m[k] - a_v[k]) * r_set[j][k] for k in range(n_dim)) for j in range(n_dim)), a_m, coeff)
+        for a_m, coeff in signed_terms
+    ]
 
   n_max_div = max(
       (
@@ -584,31 +1079,29 @@ def tropical_lp_epsilon_eval(
       default=0,
   )
   internal_max_pow = order_eps + n_max_div + 1
-
-  total_raw: Dict[int, float] = {}
+  total_c: Dict[int, complex] = {}
   for cone in cones:
-    c_ser = _integrate_tropical_cone(cone, nu_vals, n_dim, d0_half, nodes, weights, internal_max_pow)
-    total_raw = _ser_add(total_raw, c_ser, internal_max_pow)
+    c_ser = _integrate_minkowski_cone(
+        cone, u_terms, f_terms, nu_vals, n_dim, d0_half, nodes, weights, internal_max_pow, deform_lambda
+    )
+    for pw, val in c_ser.items():
+      if pw <= internal_max_pow:
+        total_c[pw] = total_c.get(pw, 0j) + val
 
-  eps_sym = sp.Symbol("_eps_lp")
-  d_expr = d0 - 2 * eps_sym
-  pref_expr = sp.gamma(d_expr / 2) / (
-      sp.gamma((n_loops + 1) * d_expr / 2 - sum(nus)) * sp.Mul(*(sp.gamma(nu) for nu in nus))
-  )
-  pref_ser_sp = sp.series(pref_expr, eps_sym, 0, internal_max_pow + 1).removeO()
-  pref_ser = {
-      pw: float(sp.N(pref_ser_sp.coeff(eps_sym, pw)))
-      for pw in range(-2, internal_max_pow + 1)
-      if pref_ser_sp.coeff(eps_sym, pw) != 0
-  }
-
-  final_laurent = _ser_mul(total_raw, pref_ser, order_eps)
-  final_laurent = {p: v for p, v in final_laurent.items() if p <= order_eps and abs(v) > 1e-12}
-
+  pref_ser = _gamma_prefactor_series(d0, n_loops, nus, internal_max_pow)
+  final_c: Dict[int, complex] = {}
+  for p1, v1 in total_c.items():
+    for p2, v2 in pref_ser.items():
+      pw = p1 + p2
+      if pw <= order_eps:
+        final_c[pw] = final_c.get(pw, 0j) + v1 * v2
+  final_c = {p: v for p, v in final_c.items() if p <= order_eps and abs(v) > 1e-12}
   return {
-      "laurent": final_laurent,
+      "laurent": final_c,
       "n_cones": len(cones),
       "cone_indices_g": [c["index_g"] for c in cones],
+      "signature": sig,
+      "deform_lambda": deform_lambda,
       "references": "Kaneko-Ueda (2010); Borinsky feyntrop (2023)",
   }
 

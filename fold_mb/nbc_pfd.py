@@ -240,6 +240,7 @@ def _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z):
 
   out = {}
   all_symbols = all_params + list(vars_z)
+  bn_flint_cache = {}
 
   for key, terms in completed.items():
     if key == ():
@@ -264,25 +265,50 @@ def _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z):
       if b_num.is_Rational:
         term_poly *= fmpq(int(b_num.p), int(b_num.q))
       else:
-        bn_terms = _poly_terms(b_num, all_params)
-        bn_flint = ctx_full.from_dict(
-            {m + (0,) * r: fmpq(p, q) for m, (p, q) in bn_terms.items()}
-        )
-        term_poly *= bn_flint
+        if b_num not in bn_flint_cache:
+          bn_terms = _poly_terms(b_num, all_params)
+          bn_flint_cache[b_num] = ctx_full.from_dict(
+              {m + (0,) * r: fmpq(p, q) for m, (p, q) in bn_terms.items()}
+          )
+        term_poly *= bn_flint_cache[b_num]
 
       by_den.setdefault(b_den, ctx_full.from_dict({}))
       by_den[b_den] += term_poly
 
-    val = sp.Integer(0)
-    for b_den, sum_poly in by_den.items():
-      if sum_poly.is_zero():
-        continue
-      num_sp = _flint_poly_to_sympy_fast(sum_poly, all_symbols)
-      if num_sp != 0:
-        val += num_sp / b_den
-
-    if val != 0:
-      out[key] = val
+    if not by_den:
+      continue
+    if len(by_den) == 1:
+      b_den, sum_poly = next(iter(by_den.items()))
+      if not sum_poly.is_zero():
+        num_sp = _flint_poly_to_sympy_fast(sum_poly, all_symbols)
+        if num_sp != 0:
+          out[key] = num_sp / b_den
+    else:
+      # Combine over common denominator inside C-level FLINT fmpq_mpoly so exact zeros vanish instantly
+      den_flint = {}
+      for b_den in by_den:
+        if b_den.is_Rational:
+          den_flint[b_den] = ctx_full.constant(fmpq(int(b_den.p), int(b_den.q)))
+        else:
+          dt = _poly_terms(b_den, all_params + list(vars_z))
+          den_flint[b_den] = ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in dt.items()})
+      lcm_f = ctx_full.constant(1)
+      for df in den_flint.values():
+        g_d = lcm_f.gcd(df)
+        lcm_f = lcm_f * (df / g_d)
+      tot_num = ctx_full.from_dict({})
+      for b_den, sum_poly in by_den.items():
+        if not sum_poly.is_zero():
+          tot_num += sum_poly * (lcm_f / den_flint[b_den])
+      if not tot_num.is_zero():
+        g_fin = tot_num.gcd(lcm_f)
+        if g_fin != ctx_full.constant(1):
+          tot_num = tot_num / g_fin
+          lcm_f = lcm_f / g_fin
+        num_sp = _flint_poly_to_sympy_fast(tot_num, all_symbols)
+        den_sp = _flint_poly_to_sympy_fast(lcm_f, all_symbols)
+        if num_sp != 0:
+          out[key] = num_sp / den_sp
 
   return out
 
@@ -474,6 +500,107 @@ def _canonicalize_nbc_output(arr, out):
   return {k: v for k, v in cur.items() if v != 0 and not (_numerically_zero(v) and sp.cancel(v) == 0)}
 
 
+def _pass1_jit_crt(arr, init_m):
+  """Run Pass 1 DAG topological peeling mod 61-bit primes in LLVM Numba + CRT/Wang."""
+  M = arr.M
+  sum_init = sum(init_m)
+  bits_per_entry = 0
+  if sum_init < 16 and M <= 13:
+    bits_per_entry = 4
+  elif sum_init < 32 and M <= 11:
+    bits_per_entry = 5
+  elif sum_init < 64 and M <= 9:
+    bits_per_entry = 6
+  if bits_per_entry == 0 or not all(c.is_Rational for c in arr.consts):
+    return None
+
+  try:
+    from ._accel import HAS_NUMBA, pass1_heap_peel_modp_jit
+    if not HAS_NUMBA:
+      return None
+    import numpy as np
+    from .finite_field import PRIMES_61, crt_pair, wang_rational_reconstruct
+  except Exception:
+    return None
+
+  if not arr._circuit_masks:
+    arr._compute_all_circuits()
+
+  circ_list = arr._circuit_masks
+  n_circ = len(circ_list)
+  max_clen = max((len(c[2]) for c in circ_list), default=1)
+  sub_masks = np.array([c[0] for c in circ_list], dtype=np.uint64)
+  bc_masks = np.array([c[1] for c in circ_list], dtype=np.uint64)
+  is_affine = np.array([1 if c[4] != 0 else 0 for c in circ_list], dtype=np.uint8)
+  circ_lens = np.array([len(c[2]) for c in circ_list], dtype=np.int64)
+  circ_indices = np.zeros((max(1, n_circ), max_clen), dtype=np.int64)
+  for ci, (_, _, sub, _, _) in enumerate(circ_list):
+    for k, idx_i in enumerate(sub):
+      circ_indices[ci, k] = idx_i
+
+  init_key = np.uint64(sum_init) << np.uint64(bits_per_entry * M)
+  for i, pw in enumerate(init_m):
+    init_key |= np.uint64(pw) << np.uint64(bits_per_entry * (M - 1 - i))
+
+  def _run_pass1_prime(p_mod):
+    step_coeffs = np.zeros((max(1, n_circ), max_clen), dtype=np.int64)
+    for ci, (_, _, sub, lam, dc) in enumerate(circ_list):
+      if dc != 0:
+        dc_q = sp.Rational(dc)
+        if int(dc_q.q) % p_mod == 0 or int(dc_q.p) % p_mod == 0:
+          raise ZeroDivisionError("Bad prime in Pass 1")
+        inv_dc = (int(dc_q.q) * pow(int(dc_q.p) % p_mod, p_mod - 2, p_mod)) % p_mod
+        for k, l_i in enumerate(lam):
+          step_coeffs[ci, k] = (int(l_i) * inv_dc) % p_mod
+      else:
+        l_max = int(lam[-1])
+        if l_max % p_mod == 0:
+          raise ZeroDivisionError("Bad prime in Pass 1")
+        inv_lm = pow(l_max % p_mod, p_mod - 2, p_mod)
+        for k in range(len(sub) - 1):
+          step_coeffs[ci, k] = ((-int(lam[k])) * inv_lm) % p_mod
+    lk, lv = pass1_heap_peel_modp_jit(
+        init_key, M, bits_per_entry, n_circ,
+        sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
+    )
+    return {int(k): int(v) for k, v in zip(lk, lv) if v != 0}
+
+  p_iter = iter(PRIMES_61)
+  def _next_p1():
+    for p_c in p_iter:
+      try:
+        return p_c, _run_pass1_prime(p_c)
+      except ZeroDivisionError:
+        continue
+    raise RuntimeError("Exhausted primes in Pass 1 JIT")
+
+  p0, d0 = _next_p1()
+  p_ver, dv = _next_p1()
+  crt_mod = p0
+  crt_map = dict(d0)
+  while True:
+    all_ok = True
+    rec_map = {}
+    for k_u in set(crt_map.keys()) | set(dv.keys()):
+      rat = wang_rational_reconstruct(crt_map.get(k_u, 0), crt_mod)
+      if rat is None or rat[1] % p_ver == 0 or (rat[0] * pow(rat[1] % p_ver, p_ver - 2, p_ver)) % p_ver != dv.get(k_u, 0):
+        all_ok = False
+        break
+      if rat[0] != 0:
+        rec_map[k_u] = sp.Rational(rat[0], rat[1])
+    if all_ok:
+      emask = (1 << bits_per_entry) - 1
+      out_m = {}
+      for k_u, qv in rec_map.items():
+        m_tup = tuple((k_u >> (bits_per_entry * (M - 1 - i))) & emask for i in range(M))
+        out_m[m_tup] = qv
+      return out_m
+    for k_u in set(crt_map.keys()) | set(dv.keys()):
+      crt_map[k_u] = crt_pair(crt_map.get(k_u, 0), crt_mod, dv.get(k_u, 0), p_ver)[0]
+    crt_mod *= p_ver
+    p_ver, dv = _next_p1()
+
+
 def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto"):
   """Two-pass Gröbner-free FOLD-MB partial-fraction reduction onto the NBC basis.
 
@@ -510,117 +637,116 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
         num_scale *= sp.Integer(sf) ** m_i
     num_poly = sp.expand(num_poly * num_scale)
 
-  # --- PASS 1: Level-by-level integer-tuple circuit peeling with Fraction/delta-monomial coeffs ---
-  from fractions import Fraction
+  # --- PASS 1: Level-by-level integer-tuple circuit peeling (Numba mod-p fast path + Python fallback) ---
+  nbc_m = _pass1_jit_crt(arr, init_m)
+  if nbc_m is None:
+    from fractions import Fraction
 
-  delta_list = []
-  delta_idx_map = {}
+    delta_list = []
+    delta_idx_map = {}
 
-  def _get_delta_idx(dc):
-    if dc in delta_idx_map:
-      return delta_idx_map[dc]
-    idx = len(delta_list)
-    delta_list.append(dc)
-    delta_idx_map[dc] = idx
-    return idx
+    def _get_delta_idx(dc):
+      if dc in delta_idx_map:
+        return delta_idx_map[dc]
+      idx = len(delta_list)
+      delta_list.append(dc)
+      delta_idx_map[dc] = idx
+      return idx
 
-  # Each active state maps m -> {exp_tuple_of_deltas: Fraction}
-  # Ordered strictly by (-sum(m), -m) max-heap so every DAG state is popped AT MOST ONCE
-  import heapq
+    import heapq
 
-  active_m = {init_m: {(): Fraction(1)}}
-  heap = [(-sum(init_m), tuple(-x for x in init_m))]
-  nbc_raw = {}
+    active_m = {init_m: {(): Fraction(1)}}
+    heap = [(-sum(init_m), tuple(-x for x in init_m))]
+    nbc_raw = {}
 
-  while heap:
-    _, neg_m = heapq.heappop(heap)
-    m = tuple(-x for x in neg_m)
-    cdict = active_m.pop(m, None)
-    if not cdict:
-      continue
-    supp_mask = 0
-    for i, p in enumerate(m):
-      if p > 0:
-        supp_mask |= 1 << i
+    while heap:
+      _, neg_m = heapq.heappop(heap)
+      m = tuple(-x for x in neg_m)
+      cdict = active_m.pop(m, None)
+      if not cdict:
+        continue
+      supp_mask = 0
+      for i, p in enumerate(m):
+        if p > 0:
+          supp_mask |= 1 << i
 
-    matched = arr.find_circuit_mask(supp_mask)
-    if matched is None:
-      tgt = nbc_raw.setdefault(m, {})
-      for exp_t, frac in cdict.items():
-        new_f = tgt.get(exp_t, Fraction(0)) + frac
-        if new_f:
-          tgt[exp_t] = new_f
-        elif exp_t in tgt:
-          del tgt[exp_t]
-      continue
-
-    sub, lam, delta_c = matched
-    if delta_c != 0:
-      if delta_c.is_Rational:
-        dc_frac = Fraction(int(delta_c.p), int(delta_c.q))
-        d_idx = None
-      else:
-        dc_frac = None
-        d_idx = _get_delta_idx(delta_c)
-
-      for idx_in_c, i in enumerate(sub):
-        m_list = list(m)
-        m_list[i] -= 1
-        new_m = tuple(m_list)
-        lam_i = lam[idx_in_c]
-        if new_m not in active_m:
-          heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
-          active_m[new_m] = {}
-        tgt = active_m[new_m]
+      matched = arr.find_circuit_mask(supp_mask)
+      if matched is None:
+        tgt = nbc_raw.setdefault(m, {})
         for exp_t, frac in cdict.items():
-          if d_idx is None:
-            new_exp = exp_t
-            step_f = frac * Fraction(lam_i, 1) / dc_frac
-          else:
-            e_list = list(exp_t) + [0] * (d_idx + 1 - len(exp_t))
-            e_list[d_idx] += 1
-            new_exp = tuple(e_list)
-            step_f = frac * lam_i
-          new_f = tgt.get(new_exp, Fraction(0)) + step_f
-          if new_f:
-            tgt[new_exp] = new_f
-          elif new_exp in tgt:
-            del tgt[new_exp]
-    else:
-      i_max = sub[-1]
-      lam_max = lam[-1]
-      for idx_in_c in range(len(sub) - 1):
-        i = sub[idx_in_c]
-        m_list = list(m)
-        m_list[i] -= 1
-        m_list[i_max] += 1
-        new_m = tuple(m_list)
-        ratio = Fraction(-lam[idx_in_c], lam_max)
-        if new_m not in active_m:
-          heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
-          active_m[new_m] = {}
-        tgt = active_m[new_m]
-        for exp_t, frac in cdict.items():
-          new_f = tgt.get(exp_t, Fraction(0)) + frac * ratio
+          new_f = tgt.get(exp_t, Fraction(0)) + frac
           if new_f:
             tgt[exp_t] = new_f
           elif exp_t in tgt:
             del tgt[exp_t]
+        continue
 
-  # Convert Pass 1 leaves back to SymPy expressions
-  nbc_m = {}
-  for m, cdict in nbc_raw.items():
-    if not cdict:
-      continue
-    expr = sp.Integer(0)
-    for exp_t, frac in cdict.items():
-      term = sp.Rational(frac.numerator, frac.denominator)
-      for d_i, pw in enumerate(exp_t):
-        if pw:
-          term = term / (delta_list[d_i] ** pw)
-      expr += term
-    if expr != 0:
-      nbc_m[m] = sp.together(expr) if len(cdict) > 1 else expr
+      sub, lam, delta_c = matched
+      if delta_c != 0:
+        if delta_c.is_Rational:
+          dc_frac = Fraction(int(delta_c.p), int(delta_c.q))
+          d_idx = None
+        else:
+          dc_frac = None
+          d_idx = _get_delta_idx(delta_c)
+
+        for idx_in_c, i in enumerate(sub):
+          m_list = list(m)
+          m_list[i] -= 1
+          new_m = tuple(m_list)
+          lam_i = lam[idx_in_c]
+          if new_m not in active_m:
+            heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
+            active_m[new_m] = {}
+          tgt = active_m[new_m]
+          for exp_t, frac in cdict.items():
+            if d_idx is None:
+              new_exp = exp_t
+              step_f = frac * Fraction(lam_i, 1) / dc_frac
+            else:
+              e_list = list(exp_t) + [0] * (d_idx + 1 - len(exp_t))
+              e_list[d_idx] += 1
+              new_exp = tuple(e_list)
+              step_f = frac * lam_i
+            new_f = tgt.get(new_exp, Fraction(0)) + step_f
+            if new_f:
+              tgt[new_exp] = new_f
+            elif new_exp in tgt:
+              del tgt[new_exp]
+      else:
+        i_max = sub[-1]
+        lam_max = lam[-1]
+        for idx_in_c in range(len(sub) - 1):
+          i = sub[idx_in_c]
+          m_list = list(m)
+          m_list[i] -= 1
+          m_list[i_max] += 1
+          new_m = tuple(m_list)
+          ratio = Fraction(-lam[idx_in_c], lam_max)
+          if new_m not in active_m:
+            heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
+            active_m[new_m] = {}
+          tgt = active_m[new_m]
+          for exp_t, frac in cdict.items():
+            new_f = tgt.get(exp_t, Fraction(0)) + frac * ratio
+            if new_f:
+              tgt[exp_t] = new_f
+            elif exp_t in tgt:
+              del tgt[exp_t]
+
+    nbc_m = {}
+    for m, cdict in nbc_raw.items():
+      if not cdict:
+        continue
+      expr = sp.Integer(0)
+      for exp_t, frac in cdict.items():
+        term = sp.Rational(frac.numerator, frac.denominator)
+        for d_i, pw in enumerate(exp_t):
+          if pw:
+            term = term / (delta_list[d_i] ** pw)
+        expr += term
+      if expr != 0:
+        nbc_m[m] = sp.together(expr) if len(cdict) > 1 else expr
 
   t_pass1 = time.perf_counter() - t_start
 

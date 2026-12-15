@@ -1,0 +1,743 @@
+"""Surgical LLVM/Numba machine-code kernels for fold-mb tight loops.
+
+Accelerates the three core computational bottlenecks without C-compiler build friction:
+  1. Pass 1 DAG topological uint64 max-heap circuit peeling mod p (nbc_pfd.py)
+  2. CSR / CSC sparse matrix-vector & Berlekamp-Massey kernels mod p (finite_field.py)
+  3. Array-based real/complex Tropical Lee-Pomeransky cone quadrature (toric_tropical.py)
+
+Falls back cleanly if numba is unavailable.
+"""
+
+import numpy as np
+
+try:
+  from numba import njit
+  HAS_NUMBA = True
+except ImportError:
+  HAS_NUMBA = False
+
+  def njit(*args, **kwargs):
+    def _wrap(fn):
+      return fn
+    if args and callable(args[0]):
+      return args[0]
+    return _wrap
+
+
+@njit(cache=True)
+def mulmod_61(a: int, b: int, p: int) -> int:
+  """Overflow-free exact (a * b) % p in int64 for any prime p < 2^61."""
+  a = a % p
+  b = b % p
+  if a == 0 or b == 0:
+    return 0
+  mask = 1073741823  # 2^30 - 1
+  a1 = a >> 30
+  a0 = a & mask
+  b1 = b >> 30
+  b0 = b & mask
+
+  hi = (a1 * b1) % p
+  mid = (a1 * b0 + a0 * b1) % p
+  lo = (a0 * b0) % p
+
+  acc = hi
+  for _ in range(30):
+    acc = acc + acc
+    if acc >= p:
+      acc -= p
+  acc = (acc + mid) % p
+  for _ in range(30):
+    acc = acc + acc
+    if acc >= p:
+      acc -= p
+  return (acc + lo) % p
+
+
+@njit(cache=True)
+def invmod_61(a: int, p: int) -> int:
+  """Modular inverse a^{-1} mod p via extended GCD in int64."""
+  t = 0
+  newt = 1
+  r = p
+  newr = a % p
+  while newr != 0:
+    q = r // newr
+    t, newt = newt, t - q * newt
+    r, newr = newr, r - q * newr
+  if t < 0:
+    t += p
+  return t
+
+
+@njit(cache=True)
+def csr_matvec_modp_jit(
+    n_rows: int,
+    row_ptr: np.ndarray,
+    col_idx: np.ndarray,
+    vals: np.ndarray,
+    v: np.ndarray,
+    p: int,
+) -> np.ndarray:
+  """Native O(nnz) CSR sparse matrix-vector product mod 61-bit p."""
+  out = np.zeros(n_rows, dtype=np.int64)
+  for r in range(n_rows):
+    start = row_ptr[r]
+    end = row_ptr[r + 1]
+    acc = 0
+    for k in range(start, end):
+      prod_k = mulmod_61(vals[k], v[col_idx[k]], p)
+      acc += prod_k
+      if acc >= p:
+        acc -= p
+    out[r] = acc
+  return out
+
+
+@njit(cache=True)
+def berlekamp_massey_modp_jit(seq: np.ndarray, p: int) -> np.ndarray:
+  """Native O(N^2) Berlekamp-Massey over F_p for 61-bit p."""
+  n_seq = len(seq)
+  c = np.zeros(n_seq + 2, dtype=np.int64)
+  b = np.zeros(n_seq + 2, dtype=np.int64)
+  t = np.zeros(n_seq + 2, dtype=np.int64)
+  c[0] = 1
+  b[0] = 1
+  len_c = 1
+  len_b = 1
+  l_len = 0
+  m = 1
+  b_discr = 1
+
+  for n in range(n_seq):
+    discr = seq[n] % p
+    for i in range(1, l_len + 1):
+      prod_i = mulmod_61(c[i], seq[n - i], p)
+      discr += prod_i
+      if discr >= p:
+        discr -= p
+    if discr == 0:
+      m += 1
+    else:
+      for i in range(len_c):
+        t[i] = c[i]
+      len_t = len_c
+      coef = mulmod_61(discr, invmod_61(b_discr, p), p)
+      if len_c < len_b + m:
+        for i in range(len_c, len_b + m):
+          c[i] = 0
+        len_c = len_b + m
+      for i in range(len_b):
+        sub_v = mulmod_61(coef, b[i], p)
+        nv = c[i + m] - sub_v
+        if nv < 0:
+          nv += p
+        c[i + m] = nv
+      if 2 * l_len <= n:
+        l_len = n + 1 - l_len
+        for i in range(len_t):
+          b[i] = t[i]
+        len_b = len_t
+        b_discr = discr
+        m = 1
+      else:
+        m += 1
+
+  out = np.zeros(l_len + 1, dtype=np.int64)
+  for i in range(l_len + 1):
+    out[i] = c[i]
+  return out
+
+
+@njit(cache=True)
+def _ht_lookup_or_insert(
+    ht_keys: np.ndarray,
+    ht_vals: np.ndarray,
+    ht_used: np.ndarray,
+    mask: np.uint64,
+    key: np.uint64,
+    add_val: np.int64,
+    p: np.int64,
+) -> tuple:
+  h = key ^ (key >> np.uint64(33))
+  h = h * np.uint64(0xFF51AFD7ED558CCD)
+  h = h ^ (h >> np.uint64(33))
+  slot = np.int64(h & mask)
+  while ht_used[slot] != 0:
+    if ht_keys[slot] == key:
+      nv = ht_vals[slot] + add_val
+      if nv >= p:
+        nv -= p
+      ht_vals[slot] = nv
+      return False, np.int64(0)
+    slot = (slot + 1) & np.int64(mask)
+  ht_used[slot] = 1
+  ht_keys[slot] = key
+  ht_vals[slot] = add_val
+  return True, np.int64(1)
+
+
+@njit(cache=True)
+def _ht_pop_val(
+    ht_keys: np.ndarray,
+    ht_vals: np.ndarray,
+    ht_used: np.ndarray,
+    mask: np.uint64,
+    key: np.uint64,
+) -> np.int64:
+  h = key ^ (key >> np.uint64(33))
+  h = h * np.uint64(0xFF51AFD7ED558CCD)
+  h = h ^ (h >> np.uint64(33))
+  slot = np.int64(h & mask)
+  while ht_used[slot] != 0:
+    if ht_keys[slot] == key:
+      v = ht_vals[slot]
+      ht_vals[slot] = 0
+      return v
+    slot = (slot + 1) & np.int64(mask)
+  return np.int64(0)
+
+
+@njit(cache=True)
+def _rehash_ht(
+    old_keys: np.ndarray,
+    old_vals: np.ndarray,
+    old_used: np.ndarray,
+    new_cap: np.int64,
+) -> tuple:
+  new_keys = np.zeros(new_cap, dtype=np.uint64)
+  new_vals = np.zeros(new_cap, dtype=np.int64)
+  new_used = np.zeros(new_cap, dtype=np.uint8)
+  mask = np.uint64(new_cap - 1)
+  n_old = len(old_keys)
+  cnt = np.int64(0)
+  for i in range(n_old):
+    if old_used[i] != 0 and old_vals[i] != 0:
+      k = old_keys[i]
+      h = k ^ (k >> np.uint64(33))
+      h = h * np.uint64(0xFF51AFD7ED558CCD)
+      h = h ^ (h >> np.uint64(33))
+      slot = np.int64(h & mask)
+      while new_used[slot] != 0:
+        slot = (slot + 1) & np.int64(mask)
+      new_used[slot] = 1
+      new_keys[slot] = k
+      new_vals[slot] = old_vals[i]
+      cnt += 1
+  return new_keys, new_vals, new_used, mask, cnt
+
+
+@njit(cache=True)
+def _heap_push(heap_arr: np.ndarray, heap_len: np.int64, key: np.uint64) -> tuple:
+  if heap_len >= len(heap_arr):
+    new_arr = np.empty(len(heap_arr) * 2, dtype=np.uint64)
+    new_arr[:heap_len] = heap_arr[:heap_len]
+    heap_arr = new_arr
+  idx = heap_len
+  heap_arr[idx] = key
+  heap_len += 1
+  while idx > 0:
+    par = (idx - 1) >> 1
+    if heap_arr[par] < heap_arr[idx]:
+      heap_arr[par], heap_arr[idx] = heap_arr[idx], heap_arr[par]
+      idx = par
+    else:
+      break
+  return heap_arr, heap_len
+
+
+@njit(cache=True)
+def _heap_pop(heap_arr: np.ndarray, heap_len: np.int64) -> tuple:
+  top = heap_arr[0]
+  heap_len -= 1
+  if heap_len > 0:
+    heap_arr[0] = heap_arr[heap_len]
+    idx = np.int64(0)
+    while True:
+      l = (idx << 1) + 1
+      r = l + 1
+      largest = idx
+      if l < heap_len and heap_arr[l] > heap_arr[largest]:
+        largest = l
+      if r < heap_len and heap_arr[r] > heap_arr[largest]:
+        largest = r
+      if largest == idx:
+        break
+      heap_arr[idx], heap_arr[largest] = heap_arr[largest], heap_arr[idx]
+      idx = largest
+  return top, heap_len
+
+
+@njit(cache=True)
+def pass1_heap_peel_modp_jit(
+    init_key: np.uint64,
+    M: np.int64,
+    bits_per_entry: np.int64,
+    n_circ: np.int64,
+    sub_masks: np.ndarray,
+    bc_masks: np.ndarray,
+    is_affine: np.ndarray,
+    circ_lens: np.ndarray,
+    circ_indices: np.ndarray,
+    circ_step_coeffs: np.ndarray,
+    p: np.int64,
+) -> tuple:
+  """Native uint64 DAG topological max-heap Pass 1 peeling mod 61-bit p."""
+  entry_mask = np.uint64((1 << bits_per_entry) - 1)
+  sum_shift = np.uint64(bits_per_entry * M)
+  one_u64 = np.uint64(1)
+
+  cap = np.int64(65536)
+  ht_keys = np.zeros(cap, dtype=np.uint64)
+  ht_vals = np.zeros(cap, dtype=np.int64)
+  ht_used = np.zeros(cap, dtype=np.uint8)
+  ht_mask = np.uint64(cap - 1)
+  ht_count = np.int64(0)
+
+  heap_arr = np.empty(65536, dtype=np.uint64)
+  heap_len = np.int64(0)
+
+  _, inc = _ht_lookup_or_insert(ht_keys, ht_vals, ht_used, ht_mask, init_key, np.int64(1), p)
+  ht_count += inc
+  heap_arr, heap_len = _heap_push(heap_arr, heap_len, init_key)
+
+  leaf_cap = np.int64(8192)
+  leaf_keys = np.empty(leaf_cap, dtype=np.uint64)
+  leaf_vals = np.empty(leaf_cap, dtype=np.int64)
+  n_leaves = np.int64(0)
+
+  shifts = np.empty(M, dtype=np.uint64)
+  unit_steps = np.empty(M, dtype=np.uint64)
+  for i in range(M):
+    sh = np.uint64(bits_per_entry * (M - 1 - i))
+    shifts[i] = sh
+    unit_steps[i] = one_u64 << sh
+  sum_step = one_u64 << sum_shift
+
+  while heap_len > 0:
+    key, heap_len = _heap_pop(heap_arr, heap_len)
+    coeff = _ht_pop_val(ht_keys, ht_vals, ht_used, ht_mask, key)
+    if coeff == 0:
+      continue
+
+    supp_mask = np.uint64(0)
+    for i in range(M):
+      if ((key >> shifts[i]) & entry_mask) != 0:
+        supp_mask |= one_u64 << np.uint64(i)
+
+    matched_c = np.int64(-1)
+    for c in range(n_circ):
+      if is_affine[c] != 0:
+        if (supp_mask & sub_masks[c]) == sub_masks[c]:
+          matched_c = c
+          break
+      else:
+        if (supp_mask & bc_masks[c]) == bc_masks[c]:
+          matched_c = c
+          break
+
+    if matched_c < 0:
+      if n_leaves >= leaf_cap:
+        leaf_cap *= 2
+        nk = np.empty(leaf_cap, dtype=np.uint64)
+        nv = np.empty(leaf_cap, dtype=np.int64)
+        nk[:n_leaves] = leaf_keys[:n_leaves]
+        nv[:n_leaves] = leaf_vals[:n_leaves]
+        leaf_keys = nk
+        leaf_vals = nv
+      leaf_keys[n_leaves] = key
+      leaf_vals[n_leaves] = coeff
+      n_leaves += 1
+      continue
+
+    c = matched_c
+    clen = circ_lens[c]
+    if is_affine[c] != 0:
+      for k in range(clen):
+        idx_i = circ_indices[c, k]
+        new_key = key - sum_step - unit_steps[idx_i]
+        step_v = mulmod_61(coeff, circ_step_coeffs[c, k], p)
+        if step_v == 0:
+          continue
+        if ht_count * 10 >= cap * 6:
+          cap *= 2
+          ht_keys, ht_vals, ht_used, ht_mask, ht_count = _rehash_ht(ht_keys, ht_vals, ht_used, cap)
+        is_new, inc = _ht_lookup_or_insert(ht_keys, ht_vals, ht_used, ht_mask, new_key, step_v, p)
+        ht_count += inc
+        if is_new:
+          heap_arr, heap_len = _heap_push(heap_arr, heap_len, new_key)
+    else:
+      i_max = circ_indices[c, clen - 1]
+      step_max = unit_steps[i_max]
+      for k in range(clen - 1):
+        idx_i = circ_indices[c, k]
+        new_key = key - unit_steps[idx_i] + step_max
+        step_v = mulmod_61(coeff, circ_step_coeffs[c, k], p)
+        if step_v == 0:
+          continue
+        if ht_count * 10 >= cap * 6:
+          cap *= 2
+          ht_keys, ht_vals, ht_used, ht_mask, ht_count = _rehash_ht(ht_keys, ht_vals, ht_used, cap)
+        is_new, inc = _ht_lookup_or_insert(ht_keys, ht_vals, ht_used, ht_mask, new_key, step_v, p)
+        ht_count += inc
+        if is_new:
+          heap_arr, heap_len = _heap_push(heap_arr, heap_len, new_key)
+
+  return leaf_keys[:n_leaves], leaf_vals[:n_leaves]
+
+
+
+@njit(cache=True)
+def _ser_mul_real_into(a: np.ndarray, b: np.ndarray, min_pow: int, max_pow: int, out: np.ndarray) -> None:
+  L = max_pow - min_pow + 1
+  for i in range(L):
+    out[i] = 0.0
+  for i in range(L):
+    ai = a[i]
+    if ai == 0.0:
+      continue
+    pi = min_pow + i
+    for j in range(L):
+      bj = b[j]
+      if bj == 0.0:
+        continue
+      p = pi + min_pow + j
+      if min_pow <= p <= max_pow:
+        out[p - min_pow] += ai * bj
+
+
+@njit(cache=True)
+def _eval_g_tilde_real(g_val: float, d0_half: float, min_pow: int, max_pow: int, out: np.ndarray) -> None:
+  L = max_pow - min_pow + 1
+  for i in range(L):
+    out[i] = 0.0
+  base = g_val ** (-d0_half)
+  ln_g = np.log(g_val)
+  cur = base
+  out[-min_pow] = cur
+  for m in range(1, max_pow + 1):
+    cur = cur * ln_g / float(m)
+    out[m - min_pow] = cur
+
+
+@njit(cache=True)
+def _eval_y_beps_real(y_val: float, b_coeff: float, min_pow: int, max_pow: int, out: np.ndarray) -> None:
+  L = max_pow - min_pow + 1
+  for i in range(L):
+    out[i] = 0.0
+  out[-min_pow] = 1.0
+  if b_coeff == 0.0 or y_val == 1.0:
+    return
+  x = b_coeff * np.log(y_val)
+  cur = 1.0
+  for m in range(1, max_pow + 1):
+    cur = cur * x / float(m)
+    out[m - min_pow] = cur
+
+
+@njit(cache=True)
+def _eval_div_linear_real(a_int: int, b_coeff: float, min_pow: int, max_pow: int, out: np.ndarray) -> None:
+  L = max_pow - min_pow + 1
+  for i in range(L):
+    out[i] = 0.0
+  if a_int == 0:
+    out[-1 - min_pow] = 1.0 / b_coeff
+    return
+  inv_a = 1.0 / float(a_int)
+  ratio = -b_coeff * inv_a
+  cur = inv_a
+  for m in range(0, max_pow + 1):
+    out[m - min_pow] = cur
+    cur *= ratio
+
+
+
+@njit(cache=True)
+def _eval_taylor_target_real(
+    n_dim: int,
+    n_terms: int,
+    term_exps: np.ndarray,
+    term_coeffs: np.ndarray,
+    y_vals: np.ndarray,
+    diff_orders: np.ndarray,
+    d0_half: float,
+    min_pow: int,
+    max_pow: int,
+    out: np.ndarray,
+) -> None:
+  """Evaluate exact truncated Taylor coefficient [y^diff_orders] of G_tilde(y)^(-d0/2 + eps)."""
+  L = max_pow - min_pow + 1
+  for i in range(L):
+    out[i] = 0.0
+
+  n_dv = 0
+  dv_idx = np.empty(n_dim, dtype=np.int64)
+  strides = np.empty(n_dim, dtype=np.int64)
+  bounds = np.empty(n_dim, dtype=np.int64)
+  for j in range(n_dim):
+    if diff_orders[j] > 0:
+      dv_idx[n_dv] = j
+      bounds[n_dv] = diff_orders[j]
+      n_dv += 1
+
+  if n_dv == 0:
+    g_val = 0.0
+    for t in range(n_terms):
+      prod_t = term_coeffs[t]
+      for j in range(n_dim):
+        pw = term_exps[t, j]
+        if pw > 0:
+          prod_t *= y_vals[j] ** pw
+      g_val += prod_t
+    _eval_g_tilde_real(g_val, d0_half, min_pow, max_pow, out)
+    return
+
+  total_sz = 1
+  for p in range(n_dv - 1, -1, -1):
+    strides[p] = total_sz
+    total_sz *= bounds[p] + 1
+
+  u_norm = np.zeros(total_sz, dtype=np.float64)
+  c0 = 0.0
+  for t in range(n_terms):
+    ok = True
+    flat_i = 0
+    for p in range(n_dv):
+      e = term_exps[t, dv_idx[p]]
+      if e > bounds[p]:
+        ok = False
+        break
+      flat_i += e * strides[p]
+    if not ok:
+      continue
+    rest = term_coeffs[t]
+    for j in range(n_dim):
+      if diff_orders[j] == 0:
+        pw = term_exps[t, j]
+        if pw > 0:
+          rest *= y_vals[j] ** pw
+    if flat_i == 0:
+      c0 += rest
+    else:
+      u_norm[flat_i] += rest
+
+  inv_c0 = 1.0 / c0
+  for i in range(1, total_sz):
+    u_norm[i] *= inv_c0
+
+  target_flat = total_sz - 1
+  if n_dv == 1:
+    k_max = bounds[0]
+    f_tab = np.zeros((k_max + 1, L), dtype=np.float64)
+    _eval_g_tilde_real(c0, d0_half, min_pow, max_pow, f_tab[0])
+    tmp_s = np.empty(L, dtype=np.float64)
+    lin_fac = np.zeros(L, dtype=np.float64)
+    for m in range(1, k_max + 1):
+      for i in range(L):
+        f_tab[m, i] = 0.0
+      r_lim = m if m < total_sz - 1 else total_sz - 1
+      for r in range(1, r_lim + 1):
+        cr = u_norm[r] * c0
+        if cr == 0.0:
+          continue
+        for i in range(L):
+          lin_fac[i] = 0.0
+        lin_fac[-min_pow] = (float(r) * (-d0_half) - float(m - r)) * cr
+        if 1 <= max_pow:
+          lin_fac[1 - min_pow] = float(r) * cr
+        _ser_mul_real_into(lin_fac, f_tab[m - r], min_pow, max_pow, tmp_s)
+        for i in range(L):
+          f_tab[m, i] += tmp_s[i]
+      inv_mc0 = 1.0 / (float(m) * c0)
+      for i in range(L):
+        f_tab[m, i] *= inv_mc0
+    for i in range(L):
+      out[i] = f_tab[k_max, i]
+    return
+
+  max_tot = 0
+  for p in range(n_dv):
+    max_tot += bounds[p]
+
+  base_eps = np.empty(L, dtype=np.float64)
+  _eval_g_tilde_real(c0, d0_half, min_pow, max_pow, base_eps)
+  binom_eps = np.zeros(L, dtype=np.float64)
+  binom_eps[-min_pow] = 1.0
+  fac_m = np.zeros(L, dtype=np.float64)
+  next_binom = np.empty(L, dtype=np.float64)
+  term_eps = np.empty(L, dtype=np.float64)
+
+  u_pow = np.zeros(total_sz, dtype=np.float64)
+  u_pow[0] = 1.0
+  u_next = np.zeros(total_sz, dtype=np.float64)
+
+  exps_tab = np.empty((total_sz, n_dv), dtype=np.int64)
+  for idx in range(total_sz):
+    rem = idx
+    for p in range(n_dv):
+      exps_tab[idx, p] = rem // strides[p]
+      rem = rem % strides[p]
+
+  for m in range(1, max_tot + 1):
+    for i in range(total_sz):
+      u_next[i] = 0.0
+    any_nz = False
+    for i1 in range(total_sz):
+      v1 = u_pow[i1]
+      if v1 == 0.0:
+        continue
+      for i2 in range(1, total_sz):
+        v2 = u_norm[i2]
+        if v2 == 0.0:
+          continue
+        ok = True
+        dest = 0
+        for p in range(n_dv):
+          ep = exps_tab[i1, p] + exps_tab[i2, p]
+          if ep > bounds[p]:
+            ok = False
+            break
+          dest += ep * strides[p]
+        if ok:
+          u_next[dest] += v1 * v2
+          any_nz = True
+    if not any_nz:
+      break
+    for i in range(total_sz):
+      u_pow[i] = u_next[i]
+
+    for i in range(L):
+      fac_m[i] = 0.0
+    fac_m[-min_pow] = (-d0_half - float(m - 1)) / float(m)
+    if 1 <= max_pow:
+      fac_m[1 - min_pow] = 1.0 / float(m)
+    _ser_mul_real_into(binom_eps, fac_m, min_pow, max_pow, next_binom)
+    for i in range(L):
+      binom_eps[i] = next_binom[i]
+
+    cu = u_pow[target_flat]
+    if cu != 0.0:
+      _ser_mul_real_into(base_eps, binom_eps, min_pow, max_pow, term_eps)
+      for i in range(L):
+        out[i] += cu * term_eps[i]
+
+
+
+@njit(cache=True)
+def integrate_tropical_cone_real_jit(
+    n_dim: int,
+    n_terms: int,
+    term_exps: np.ndarray,
+    term_coeffs: np.ndarray,
+    a_exps: np.ndarray,
+    b_exps: np.ndarray,
+    d0_half: float,
+    nodes: np.ndarray,
+    weights: np.ndarray,
+    min_pow: int,
+    max_pow: int,
+) -> np.ndarray:
+  """Native LLVM bottom-up tensor contraction for real Euclidean Lee-Pomeransky cones."""
+  L = max_pow - min_pow + 1
+  n_quad = len(nodes)
+  n_choices = np.empty(n_dim, dtype=np.int64)
+  n_total = 1
+  for j in range(n_dim):
+    if a_exps[j] > 0:
+      nc = n_quad
+    else:
+      nc = n_quad + (-a_exps[j] + 1)
+    n_choices[j] = nc
+    n_total *= nc
+
+  buf = np.zeros((n_total, L), dtype=np.float64)
+  y_vals = np.empty(n_dim, dtype=np.float64)
+  diff_orders = np.empty(n_dim, dtype=np.int64)
+  strides = np.empty(n_dim, dtype=np.int64)
+  st = 1
+  for j in range(n_dim - 1, -1, -1):
+    strides[j] = st
+    st *= n_choices[j]
+
+  for idx in range(n_total):
+    rem = idx
+    for j in range(n_dim):
+      c = rem // strides[j]
+      rem = rem % strides[j]
+      if c < n_quad:
+        y_vals[j] = nodes[c]
+        diff_orders[j] = 0
+      else:
+        y_vals[j] = 0.0
+        diff_orders[j] = c - n_quad
+    _eval_taylor_target_real(
+        n_dim, n_terms, term_exps, term_coeffs, y_vals, diff_orders, d0_half, min_pow, max_pow, buf[idx]
+    )
+
+  # Contract axes from innermost (n_dim - 1) to outermost (0)
+  cur_len = n_total
+  quad_w = np.empty((n_quad, L), dtype=np.float64)
+  tmp_s = np.empty(L, dtype=np.float64)
+  diff_ser = np.empty(L, dtype=np.float64)
+  acc = np.empty(L, dtype=np.float64)
+
+  for ax in range(n_dim - 1, -1, -1):
+    a_j = a_exps[ax]
+    b_j = b_exps[ax]
+    nc = n_choices[ax]
+    n_outer = cur_len // nc
+
+    for q in range(n_quad):
+      yq = nodes[q]
+      _eval_y_beps_real(yq, b_j, min_pow, max_pow, quad_w[q])
+      sc = weights[q] * (yq ** (a_j - 1))
+      for i in range(L):
+        quad_w[q, i] *= sc
+
+    if a_j > 0:
+      for b_i in range(n_outer):
+        base = b_i * nc
+        for i in range(L):
+          acc[i] = 0.0
+        for q in range(n_quad):
+          _ser_mul_real_into(buf[base + q], quad_w[q], min_pow, max_pow, tmp_s)
+          for i in range(L):
+            acc[i] += tmp_s[i]
+        for i in range(L):
+          buf[b_i, i] = acc[i]
+    else:
+      k_sub = -a_j
+      inv_poles = np.empty((k_sub + 1, L), dtype=np.float64)
+      for k in range(k_sub + 1):
+        _eval_div_linear_real(a_j + k, b_j, min_pow, max_pow, inv_poles[k])
+
+      for b_i in range(n_outer):
+        base = b_i * nc
+        for i in range(L):
+          acc[i] = 0.0
+        for k in range(k_sub + 1):
+          _ser_mul_real_into(buf[base + n_quad + k], inv_poles[k], min_pow, max_pow, tmp_s)
+          for i in range(L):
+            acc[i] += tmp_s[i]
+        for q in range(n_quad):
+          yq = nodes[q]
+          for i in range(L):
+            diff_ser[i] = buf[base + q, i]
+          y_pow = 1.0
+          for k in range(k_sub + 1):
+            for i in range(L):
+              diff_ser[i] -= y_pow * buf[base + n_quad + k, i]
+            y_pow *= yq
+          _ser_mul_real_into(diff_ser, quad_w[q], min_pow, max_pow, tmp_s)
+          for i in range(L):
+            acc[i] += tmp_s[i]
+        for i in range(L):
+          buf[b_i, i] = acc[i]
+
+    cur_len = n_outer
+
+  out = np.empty(L, dtype=np.float64)
+  for i in range(L):
+    out[i] = buf[0, i]
+  return out
+

@@ -968,14 +968,22 @@ def solve_baikov_spanning_cut_laporta(
   }
 
 
-def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector):
-  """Lift RREF of one glued sector across 61-bit primes via flint.nmod_mat.rref + CRT/Wang."""
-  from .finite_field import PRIMES_61, crt_pair, wang_rational_reconstruct
+def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector, sparse="auto"):
+  """Lift RREF of one glued sector across 61-bit primes via sparse Markowitz/Wiedemann or FLINT."""
+  from .finite_field import (
+      PRIMES_61,
+      SparseModPMatrix,
+      crt_pair,
+      rref_solve_modp_flint,
+      sparse_markowitz_solve_modp,
+      wang_rational_reconstruct,
+      wiedemann_solve_modp,
+  )
 
   col_of = {nu_t: idx for idx, nu_t in enumerate(ordered_cols)}
   n_cols = len(ordered_cols)
 
-  def _get_rref(p):
+  def _get_rref_flint(p):
     rows_m = []
     for eq in eqs_glued:
       row = [0] * n_cols
@@ -988,8 +996,45 @@ def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector):
       return [[int(rf[i, j]) for j in range(n_cols)] for i in range(rk)]
     raise RuntimeError("python-flint required for multi-cut gluing RREF lifting.")
 
+  def _solve_free_coeffs_sparse(p, piv_cols, free_cols, piv_rows_idx):
+    # Extract square r_piv x r_piv sparse matrix P on piv_rows_idx x piv_cols
+    r_piv = len(piv_cols)
+    p_map = {c: idx for idx, c in enumerate(piv_cols)}
+    p_row_dicts = []
+    for r_orig in piv_rows_idx:
+      eq = eqs_glued[r_orig]
+      rd = {}
+      for nu_t, qv in eq.items():
+        c = col_of[nu_t]
+        if c in p_map:
+          vm = (int(qv.p) * pow(int(qv.q) % p, p - 2, p)) % p
+          if vm != 0:
+            rd[p_map[c]] = vm
+      p_row_dicts.append(rd)
+
+    smat = SparseModPMatrix(r_piv, r_piv, p_row_dicts, p)
+    # Solve P * x_fc = -M[:, fc] mod p for each free column using Wiedemann/Markowitz
+    cols_out = [[] for _ in range(r_piv)]
+    for fc in free_cols:
+      nu_fc = ordered_cols[fc]
+      rhs_neg = [
+          (p - (int(eqs_glued[r_orig][nu_fc].p) * pow(int(eqs_glued[r_orig][nu_fc].q) % p, p - 2, p)) % p) % p
+          if nu_fc in eqs_glued[r_orig] else 0
+          for r_orig in piv_rows_idx
+      ]
+      sol_fc = sparse_markowitz_solve_modp(
+          [dict(rd) for rd in p_row_dicts], rhs_neg, r_piv, p
+      )
+      if sol_fc is None:
+        sol_fc = wiedemann_solve_modp(smat, rhs_neg, p)
+      for r_i in range(r_piv):
+        cols_out[r_i].append(sol_fc[r_i] % p)
+    return cols_out
+
+  use_sparse = (sparse is True) or (sparse == "auto" and n_cols > 150)
+
   p0 = PRIMES_61[0]
-  rref0 = _get_rref(p0)
+  rref0 = _get_rref_flint(p0)
   piv_cols = []
   for r_i in range(len(rref0)):
     for c_j in range(n_cols):
@@ -1000,16 +1045,38 @@ def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector):
   free_cols = [c for c in range(n_cols) if c not in piv_set]
   new_sec_masters = [ordered_cols[c] for c in free_cols if c < n_in_sector]
 
+  # Pick independent pivot rows if using sparse Wiedemann/Markowitz lifting on subsequent primes
+  piv_rows_idx = None
+  if use_sparse and HAS_FLINT and len(piv_cols) > 0:
+    # Transpose to find independent row indices via flint.nmod_mat.rref
+    p_map = {c: idx for idx, c in enumerate(piv_cols)}
+    t_rows = [[0] * len(eqs_glued) for _ in range(len(piv_cols))]
+    for r_orig, eq in enumerate(eqs_glued):
+      for nu_t, qv in eq.items():
+        c = col_of[nu_t]
+        if c in p_map:
+          t_rows[p_map[c]][r_orig] = (int(qv.p) * pow(int(qv.q) % p0, p0 - 2, p0)) % p0
+    t_mat = flint.nmod_mat(len(piv_cols), len(eqs_glued), [x for r in t_rows for x in r], p0)
+    trf, trk = t_mat.rref()
+    if trk == len(piv_cols):
+      piv_rows_idx = [next(j for j in range(len(eqs_glued)) if int(trf[i, j]) != 0) for i in range(trk)]
+
   crt_coeffs = [[(p0 - rref0[r_i][fc]) % p0 for fc in free_cols] for r_i in range(len(piv_cols))]
   crt_mod = p0
   p_idx = 1
   p_ver = PRIMES_61[p_idx]
   p_idx += 1
-  rref_v = _get_rref(p_ver)
-  ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+
+  if piv_rows_idx is not None:
+    ver_coeffs = _solve_free_coeffs_sparse(p_ver, piv_cols, free_cols, piv_rows_idx)
+    len_match = True
+  else:
+    rref_v = _get_rref_flint(p_ver)
+    ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+    len_match = (len(rref_v) == len(piv_cols))
 
   while True:
-    all_ok = len(rref_v) == len(piv_cols)
+    all_ok = len_match
     cands = []
     if all_ok:
       for r_i in range(len(piv_cols)):
@@ -1037,8 +1104,13 @@ def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector):
     crt_mod *= p_ver
     p_ver = PRIMES_61[p_idx]
     p_idx += 1
-    rref_v = _get_rref(p_ver)
-    ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+    if piv_rows_idx is not None:
+      ver_coeffs = _solve_free_coeffs_sparse(p_ver, piv_cols, free_cols, piv_rows_idx)
+      len_match = True
+    else:
+      rref_v = _get_rref_flint(p_ver)
+      ver_coeffs = [[(p_ver - rref_v[r_i][fc]) % p_ver for fc in free_cols] for r_i in range(len(piv_cols))]
+      len_match = (len(rref_v) == len(piv_cols))
 
 
 def solve_baikov_multicut_gluing(
@@ -1053,6 +1125,7 @@ def solve_baikov_multicut_gluing(
     max_deg: int = 1,
     seeds_per_sector: Optional[Dict[Tuple[int, ...], Sequence[Tuple[int, ...]]]] = None,
     targets: Optional[Sequence[Tuple[int, ...]]] = None,
+    sparse: object = "auto",
 ) -> Dict[str, object]:
   """Automated Multi-Cut Spanning-Cut Gluing for full uncut Baikov IBP reduction.
 
@@ -1163,7 +1236,7 @@ def solve_baikov_multicut_gluing(
     ordered_cols = ordered_in + ordered_sub
 
     piv_cols, free_cols, new_sec_masters, lifted_q = _lift_glued_sector_rref(
-        eqs_glued, ordered_cols, len(ordered_in)
+        eqs_glued, ordered_cols, len(ordered_in), sparse=sparse
     )
 
     for m_new in new_sec_masters:
