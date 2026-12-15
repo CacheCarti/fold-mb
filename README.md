@@ -37,23 +37,23 @@ Benchmarked on identical cloud hardware on Google Cloud Platform (`c2-standard-8
 
 ### 1. Stress Tests, Multiloop Topologies & Physical Amplitudes
 
-| Problem Class & Benchmark | SOTA Tool (C/C++/FORM) | `fold-mb` v1.5.0 (GCP Linux) | Speedup / Outcome |
+| Problem Class & Benchmark | SOTA Tool (C/C++/FORM) | `fold-mb` v1.5.0 (C++20 Core on GCP) | Speedup / Outcome |
 | :--- | :--- | :--- | :--- |
-| **Class I: Double-Pentagon IBP Entry (14, 75)**<br>(11 hyperplanes, powers ≤ 4, sum = 22, heaviest in lit.) | `LinApart3` (`tform -w8`, FORM 5.0): 108.24 s<br>`Singular 4.2.1` (`pfd.lib`): > 60 s (T/O) | **0.1803 s** (std) / **0.0918 s** (raw)<br>(6,559 NBC terms) | **600× std / 1,179× raw vs LinApart3**<br>**> 332× vs Singular pfd.lib**<br>Exact residual = 0 |
-| **Class I: Double-Pentagon IBP Entry (3, 89)**<br>(7 hyperplanes, powers ≤ 3, Bendle et al. 2020) | `Singular 4.2.1` (`pfd.lib`): 8.89 s<br>`LinApart3` (`tform -w8`, FORM 5.0): 2.12 s | **0.0091 s** (warm) / **0.0109 s** (cold)<br>(424 NBC terms) | **972× vs Singular pfd.lib**<br>**232× vs LinApart3** |
-| **Class I: 29-Hyperplane LHC Sector** (r = 6, M = 29)<br>(Heller–von Manteuffel / de Korte & Yu 2026) | `Singular 4.2.1` (`slimgb`): > 60 s<br>`Macaulay2 1.19.1` (`gb`): > 60 s | **0.0209 s** (warm) / **0.0592 s** (cold) | **> 2,870× faster**<br>Canonical NBC terms, residual = 0 |
-| **Class I: Double-Pentagon IBP Entry (17, 27)**<br>(2 hyperplanes, simple multiplicity) | `Singular pfd.lib`: 0.002 s<br>`LinApart3` (`tform -w8`): 0.040 s | **0.0025 s** | Exact roundtrip verified |
-| **Class II: Split-Prime Galois-NBC PFD**<br>(3 non-monic quadratics + linear, power sum = 5) | `Singular pfd.lib` (C++): 0.013 s | **0.0097 s** (3 primes) | **1.34× faster than compiled C++** |
-| **Class II: Algebraic Matroid Central Circuit**<br>(3 intersecting quadratics, c₀ = 0) | `Singular pfd.lib` (C++): **0.008 s** | **0.2149 s** | **0 spurious poles**, 0 resultants |
-| **Class II: 5-Point Momentum Twistor Lift PFD**<br>(Δ₅ = tr₅² exact square, r = 5) | --- | **0.0330 s**<br>(twistor Class I NBC) | Exact square rationalization |
-| **Class II: r = 4 Conic Stereographic Euler Lift**<br>(coupled quadratic letters) | --- | **0.2120 s**<br>(euler algebraic matroid) | Birational Euler rationalization |
-| **Class III: 2-Loop Double Box Maximal Cut (Mode A)**<br>(n = 9 Baikov vars, 7 cuts, n_ISP = 2) | `Singular 4.2.1` (`syz(I)`): > 30 s (T/O)<br>(RAM surged > 638–752 MB) | **0.1484 s**<br>(4 minimal syzygies, 2 masters) | **> 200× faster**<br>RAM < 85 MB |
-| **Class III: 2-Loop Double Box Mode B (Desnanot–Jacobi)**<br>(n = 9, 7 cuts z_e ∣ ϕ_e individually) | `Singular 4.2.1` (`syz(I)`): > 30 s (T/O) | **0.9856 s**<br>(3 fundamental circuits, 0 RREF ansatz) | **11.8× vs Mode B RREF** (11.59 s), **> 30× vs Singular** |
-| **Class III: 2-Loop 5-Point Pentabox (Mode A)**<br>(n = 11 Baikov vars, 8 cuts, n_ISP = 3) | --- | **0.5355 s**<br>(7 minimal syzygies, 3 masters) | Exact 3-master maximal cut |
-| **Class III: 2-Loop 3-Mass Sunrise Mode B**<br>(n = 5, 3 cuts z_e ∣ ϕ_e individually) | `Singular 4.2.1` (`syz(I)`): **0.004 s** | **3.4841 s** | 29 minimal syzygies |
-| **Class IV: 1-Loop Bubble LP (Euclidean)**<br>(E = 2, Q² = 3, m² = 1, d = 4 − 2ε) | `pySecDec 1.6.6` (C++ QMC): 33.73 s<br>(33.17 s build + 0.20 s QMC) | **0.0045 s** (warm) / **0.0116 s** (cold) | **7,554× warm** / **2,907× cold**<br>13-digit analytical match |
-| **Class IV: 1-Loop Bubble LP (Minkowski +i0⁺)**<br>(E = 2, s = 5 > 4m² above threshold) | --- | **0.0519 s**<br>(complex jet +i0⁺ deformation) | Matches real & Cutkosky imaginary part (+1.404963i) to 3.3 × 10⁻⁷ |
-| **Class IV: 2-Loop 3-Mass Sunset LP (Euclidean)**<br>(E = 3, m² = (1, 2, 3), Q² = 1, d = 4 − 2ε) | --- | **0.0428 s**<br>(12 cones in ℝ³) | ε⁻² = −3.000000 (14 digits) |
+| **Class I: Double-Pentagon IBP Entry (14, 75)**<br>(11 hyperplanes, powers ≤ 4, sum = 22, heaviest in lit.) | `LinApart3` (`tform -w8`, FORM 5.0): 87.81 s<br>`Singular 4.2.1` (`pfd.lib`): > 60 s (T/O) | **0.0964 s**<br>(6,559 NBC terms) | **911× vs LinApart3**<br>**> 622× vs Singular pfd.lib**<br>Exact residual = 0 |
+| **Class I: Double-Pentagon IBP Entry (3, 89)**<br>(7 hyperplanes, powers ≤ 3, Bendle et al. 2020) | `Singular 4.2.1` (`pfd.lib`): 8.77 s<br>`LinApart3` (`tform -w8`, FORM 5.0): 1.67 s | **0.0082 s** (warm) / **0.0120 s** (cold)<br>(424 NBC terms) | **1,065× vs Singular pfd.lib**<br>**203× vs LinApart3** |
+| **Class I: 29-Hyperplane LHC Sector** (r = 6, M = 29)<br>(Heller–von Manteuffel / de Korte & Yu 2026) | `Singular 4.2.1` (`slimgb`): > 60 s<br>`Macaulay2 1.19.1` (`gb`): > 60 s | **0.0208 s** (warm) / **0.0433 s** (cold) | **> 2,880× faster**<br>Canonical NBC terms, residual = 0 |
+| **Class I: Double-Pentagon IBP Entry (17, 27)**<br>(2 hyperplanes, simple multiplicity) | `Singular pfd.lib`: 0.021 s<br>`LinApart3` (`tform -w8`): 0.051 s | **0.0019 s** | **11× vs Singular, 26× vs LinApart3** |
+| **Class II: Split-Prime Galois-NBC PFD**<br>(3 non-monic quadratics + linear, power sum = 5) | `Singular pfd.lib` (C++): 0.015 s | **0.0094 s** (3 primes) | **1.60× faster than compiled C++** |
+| **Class II: Algebraic Matroid Central Circuit**<br>(3 intersecting quadratics, c₀ = 0) | `Singular pfd.lib` (C++): **0.013 s** | **0.2171 s** | **0 spurious poles**, 0 resultants |
+| **Class II: 5-Point Momentum Twistor Lift PFD**<br>(Δ₅ = tr₅² exact square, r = 5) | --- | **0.0322 s**<br>(twistor Class I NBC) | Exact square rationalization |
+| **Class II: r = 4 Conic Stereographic Euler Lift**<br>(coupled quadratic letters) | --- | **0.2132 s**<br>(euler algebraic matroid) | Birational Euler rationalization |
+| **Class III: 2-Loop Double Box Maximal Cut (Mode A)**<br>(n = 9 Baikov vars, 7 cuts, n_ISP = 2) | `Singular 4.2.1` (`syz(I)`): > 30 s (T/O)<br>(RAM surged > 638–752 MB) | **0.1478 s**<br>(4 minimal syzygies, 2 masters) | **> 200× faster**<br>RAM < 85 MB |
+| **Class III: 2-Loop Double Box Mode B (Desnanot–Jacobi)**<br>(n = 9, 7 cuts z_e ∣ ϕ_e individually) | `Singular 4.2.1` (`syz(I)`): > 30 s (T/O) | **0.6392 s**<br>(3 fundamental circuits, 0 RREF ansatz) | **18.1× vs Mode B RREF** (11.59 s), **> 46× vs Singular** |
+| **Class III: 2-Loop 5-Point Pentabox (Mode A)**<br>(n = 11 Baikov vars, 8 cuts, n_ISP = 3) | --- | **0.3311 s**<br>(7 minimal syzygies, 3 masters) | Exact 3-master maximal cut |
+| **Class III: 2-Loop 3-Mass Sunrise Mode B**<br>(n = 5, 3 cuts z_e ∣ ϕ_e individually) | `Singular 4.2.1` (`syz(I)`): **0.002 s** | **2.2134 s** | 29 minimal syzygies |
+| **Class IV: 1-Loop Bubble LP (Euclidean)**<br>(E = 2, Q² = 3, m² = 1, d = 4 − 2ε) | `pySecDec 1.6.6` (C++ QMC): 33.73 s<br>(33.17 s build + 0.20 s QMC) | **0.0031 s** (warm) / **0.0082 s** (cold) | **10,880× warm** / **4,113× cold**<br>13-digit analytical match |
+| **Class IV: 1-Loop Bubble LP (Minkowski +i0⁺)**<br>(E = 2, s = 5 > 4m² above threshold) | --- | **0.0352 s**<br>(C++ complex jet +i0⁺ deformation) | Matches real & Cutkosky imaginary part (+1.404963i) to 3.3 × 10⁻⁷ |
+| **Class IV: 2-Loop 3-Mass Sunset LP (Euclidean)**<br>(E = 3, m² = (1, 2, 3), Q² = 1, d = 4 − 2ε) | --- | **0.0303 s**<br>(12 cones in ℝ³) | ε⁻² = −3.000000 (14 digits) |
 
 ### 2. Algorithmic Complexity Boundary & Crossover Regimes
 
