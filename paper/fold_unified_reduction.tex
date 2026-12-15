@@ -107,6 +107,8 @@ Benchmark & Problem Structure & SOTA Baseline (C/C++/FORM) & \texttt{fold-mb} & 
 Entry $(17,27)$~\cite{LinApart3} & $2$ planes, pow $=2$ & \texttt{Singular pfd.lib}: $0.042\,\mathrm{s}$ & $0.0338\,\mathrm{s}$ & Exact ($1$ term) \\
 Entry $(03,89)$~\cite{LinApart3} & $7$ planes, pow $=13$ & \texttt{Singular pfd.lib}: $8.811\,\mathrm{s}$ & \textbf{0.3073\,s} & $\mathbf{28.7\times}$ vs.\ Singular \\
 & & \texttt{LinApart3} (\texttt{tform -w8}): $1.67\,\mathrm{s}$ & ($424$ $\NBC$ terms) & $\mathbf{5.4\times}$ vs.\ FORM~5.0 \\
+Entry $(14,75)$~\cite{LinApart3} & $11$ planes, pow $=22$ & \texttt{LinApart3} (\texttt{tform -w8}): $87.31\,\mathrm{s}$ & \textbf{3.33\,s} & $\mathbf{26.2\times}$ vs.\ FORM~5.0 \\
+& & \texttt{Singular pfd.lib}: $>220\,\mathrm{s}$ (T/O) & ($6{,}559$ $\NBC$ terms) & $\mathbf{>66\times}$ vs.\ Singular \\
 $29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & \texttt{Singular slimgb}/\texttt{M2}: $>60\,\mathrm{s}$ (T/O) & \textbf{0.0751\,s} & $\mathbf{>225\times}$ speedup \\
 Phase~3A 1D Quadratics & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.020\,\mathrm{s}$ & $0.1891\,\mathrm{s}$ & C++ faster in 1D \\
 Phase~3B Central Circuit & $3$ quad.\ ($c_0 = 0$) & \texttt{Singular pfd.lib}: $0.019\,\mathrm{s}$ & $0.2171\,\mathrm{s}$ & $0$ spurious poles \\

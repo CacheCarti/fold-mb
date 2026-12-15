@@ -525,11 +525,17 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
     return idx
 
   # Each active state maps m -> {exp_tuple_of_deltas: Fraction}
+  # Ordered strictly by (-sum(m), -m) max-heap so every DAG state is popped AT MOST ONCE
+  import heapq
+
   active_m = {init_m: {(): Fraction(1)}}
+  heap = [(-sum(init_m), tuple(-x for x in init_m))]
   nbc_raw = {}
 
-  while active_m:
-    m, cdict = active_m.popitem()
+  while heap:
+    _, neg_m = heapq.heappop(heap)
+    m = tuple(-x for x in neg_m)
+    cdict = active_m.pop(m, None)
     if not cdict:
       continue
     supp_mask = 0
@@ -562,7 +568,10 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
         m_list[i] -= 1
         new_m = tuple(m_list)
         lam_i = lam[idx_in_c]
-        tgt = active_m.setdefault(new_m, {})
+        if new_m not in active_m:
+          heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
+          active_m[new_m] = {}
+        tgt = active_m[new_m]
         for exp_t, frac in cdict.items():
           if d_idx is None:
             new_exp = exp_t
@@ -587,7 +596,10 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
         m_list[i_max] += 1
         new_m = tuple(m_list)
         ratio = Fraction(-lam[idx_in_c], lam_max)
-        tgt = active_m.setdefault(new_m, {})
+        if new_m not in active_m:
+          heapq.heappush(heap, (-sum(new_m), tuple(-x for x in new_m)))
+          active_m[new_m] = {}
+        tgt = active_m[new_m]
         for exp_t, frac in cdict.items():
           new_f = tgt.get(exp_t, Fraction(0)) + frac * ratio
           if new_f:

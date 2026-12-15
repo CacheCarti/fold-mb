@@ -1570,6 +1570,30 @@ def test_phase1_toric_tropical_lee_pomeransky_and_torsion_cones():
 
 
 
+
+def test_dag_topological_pass1_double_pentagon_14_075():
+  """Verify DAG topological max-heap Pass 1 solves double-pentagon entry (14, 75) in ~3s with 0 residual."""
+  c2, c3, c4, c5 = sp.symbols("c2 c3 c4 c5")
+  dens = [
+      ("D0", c2), ("D1", 1 + c2), ("D2", c3), ("D3", 1 + c2 - c4),
+      ("D4", -1 + c4), ("D5", c4), ("D6", -1 + c3 + c4), ("D7", c3 + c4),
+      ("D8", -1 + c3 - c5), ("D9", c2 + c3 - c5), ("D10", c2 - c4 - c5),
+  ]
+  pw = (2, 2, 2, 2, 4, 1, 2, 2, 2, 1, 2)
+  nbc, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), dens, (c2, c3, c4, c5), init_m=pw, backend="modp")
+  assert len(nbc) == 6559
+
+  dmap = dict(dens)
+  sub = {c2: sp.Rational(7, 3), c3: sp.Rational(11, 5), c4: sp.Rational(13, 7), c5: sp.Rational(17, 11)}
+  dvals = {k: v.subs(sub) for k, v in dmap.items()}
+  orig = sp.Integer(1) / sp.Mul(*(dvals[f"D{i}"] ** pw[i] for i in range(11)))
+  recon = sum(
+      (v.subs(sub) if hasattr(v, "subs") else v) / sp.Mul(*(dvals[l] ** p for l, p in zip(lbls, pows)))
+      for (lbls, pows), v in nbc.items()
+  )
+  assert recon - orig == 0
+
+
 def test_phase3a_splitprime_tonelli_and_landau_lift():
   """Verify Phase 3A 61-bit split-prime Tonelli-Shanks Galois PFD & Landau rationalizing lift."""
   from fold_mb.finite_field import PRIMES_61
