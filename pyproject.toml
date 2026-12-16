@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fold-mb"
-version = "1.6.0"
+version = "1.6.1"
 description = "Gröbner-free algebraic & multi-loop Feynman integral reduction (linear, nonlinear/algebraic-matroid, Baikov syzygies, toric/tropical) via Finite Orbit-Lattice Decomposition"
 readme = "README.md"
 requires-python = ">=3.10"

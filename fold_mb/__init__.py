@@ -88,6 +88,7 @@ from .fold_solve import (
 from .fold_det import (
     eagon_northcott_syzygies,
     mimo_transfer_pfd,
+    smith_mcmillan_form_1d,
 )
 from .fold_toric import (
     barvinok_decompose_cone,
@@ -160,7 +161,7 @@ from .sparse_reconstruct import (
     reduce_topology_end_to_end,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 __all__ = [
     "__version__",
@@ -234,6 +235,7 @@ __all__ = [
     "bkk_root_bound",
     "eagon_northcott_syzygies",
     "mimo_transfer_pfd",
+    "smith_mcmillan_form_1d",
     "toric_lattice_basis",
     "toric_circuits",
     "toric_binomial_reduce",

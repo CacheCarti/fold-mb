@@ -319,10 +319,10 @@ std::vector<std::pair<std::vector<uint64_t>, std::vector<int64_t>>> pass1_heap_p
     int64_t max_clen,
     const std::vector<int64_t>& primes
 ) {
-    size_t num_p = primes.size();
+    int64_t num_p = static_cast<int64_t>(primes.size());
     std::vector<std::pair<std::vector<uint64_t>, std::vector<int64_t>>> results(num_p);
     #pragma omp parallel for schedule(dynamic)
-    for (size_t pi = 0; pi < num_p; ++pi) {
+    for (int64_t pi = 0; pi < num_p; ++pi) {
         results[pi] = pass1_heap_peel_modp_cpp(
             init_key, M, bits_per_entry, n_circ,
             sub_masks, bc_masks, is_affine, circ_lens,
@@ -965,8 +965,9 @@ std::tuple<bool, int64_t, int64_t> verify_arithmetic_circuit_dag_cpp(
 ) {
     bool all_ok = true;
     int64_t max_rem = 0, max_act = 0;
-    #pragma omp parallel for schedule(dynamic) if (primes.size() > 1)
-    for (size_t pi = 0; pi < primes.size(); ++pi) {
+    int64_t n_primes = static_cast<int64_t>(primes.size());
+    #pragma omp parallel for schedule(dynamic) if (n_primes > 1)
+    for (int64_t pi = 0; pi < n_primes; ++pi) {
         auto [ok, rem, act] = verify_dag_one_prime(
             max_var, gate_ops, gate_out, gate_in0, gate_in1, a_bits, b_bits, z_bits, primes[pi]
         );

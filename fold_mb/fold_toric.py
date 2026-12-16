@@ -235,6 +235,38 @@ def markov_basis_contingency(
 
 
 
+def _fast_det_adj(rays: Sequence[Tuple[int, ...]]):
+  """Exact closed-form integer (det_v, adj_v) for d=2,3, falling back to FLINT for d>=4."""
+  d = len(rays)
+  if d == 2:
+    a00, a10 = rays[0]
+    a01, a11 = rays[1]
+    det = a00 * a11 - a01 * a10
+    adj = [[a11, -a01], [-a10, a00]]
+    return det, adj
+  if d == 3:
+    a00, a10, a20 = rays[0]
+    a01, a11, a21 = rays[1]
+    a02, a12, a22 = rays[2]
+    c00 = a11 * a22 - a12 * a21
+    c01 = -(a10 * a22 - a12 * a20)
+    c02 = a10 * a21 - a11 * a20
+    c10 = -(a01 * a22 - a02 * a21)
+    c11 = a00 * a22 - a02 * a20
+    c12 = -(a00 * a21 - a01 * a20)
+    c20 = a01 * a12 - a02 * a11
+    c21 = -(a00 * a12 - a02 * a10)
+    c22 = a00 * a11 - a01 * a10
+    det = a00 * c00 + a01 * c01 + a02 * c02
+    adj = [[c00, c10, c20], [c01, c11, c21], [c02, c12, c22]]
+    return det, adj
+  fz = flint.fmpz_mat([[rays[col][row] for col in range(d)] for row in range(d)])
+  det = int(fz.det())
+  fq_inv = flint.fmpq_mat([[rays[col][row] for col in range(d)] for row in range(d)]).inv()
+  adj = [[int(fq_inv[r, c] * det) for c in range(d)] for r in range(d)]
+  return det, adj
+
+
 def _halfopen_cone_cosets(
     rays: Sequence[Tuple[int, ...]],
     open_flags: Sequence[int],
@@ -242,22 +274,27 @@ def _halfopen_cone_cosets(
   """Compute fundamental parallelepiped cosets for a half-open simplicial cone."""
   from .toric_tropical import simplicial_cone_torsion_cosets
   d = len(rays)
+  det_v, adj_v = _fast_det_adj(rays)
+  g_det = abs(det_v)
+  if g_det == 1:
+    q = tuple(sum(rays[k][row] for k in range(d) if open_flags[k]) for row in range(d))
+    return [q], 1
+
   cos_info = simplicial_cone_torsion_cosets(rays)
-  g_det = cos_info["index_g"]
   cosets = cos_info["cosets"]
   if not any(open_flags):
     return cosets, g_det
 
-  fq_v = flint.fmpq_mat([[rays[col][row] for col in range(d)] for row in range(d)])
   out_cosets: List[Tuple[int, ...]] = []
   for q in cosets:
-    fq_q = flint.fmpq_mat([[int(x)] for x in q])
-    theta = fq_v.solve(fq_q)
     q_mut = list(q)
     for k in range(d):
-      if open_flags[k] and theta[k, 0] == 0:
-        for row in range(d):
-          q_mut[row] += rays[k][row]
+      if open_flags[k]:
+        # theta_k * det_v == sum_row adj_v[k][row] * q[row]
+        num_k = sum(adj_v[k][row] * q[row] for row in range(d))
+        if num_k == 0:
+          for row in range(d):
+            q_mut[row] += rays[k][row]
     out_cosets.append(tuple(q_mut))
   return out_cosets, g_det
 
@@ -282,32 +319,33 @@ def barvinok_decompose_cone(
   p_vec = [sum(rhos[col] * rays_t[col][row] for col in range(d)) for row in range(d)]
 
   def _facet_open_flags(cone_rays: Tuple[Tuple[int, ...], ...]) -> Tuple[int, ...]:
-    fq_c = flint.fmpq_mat([[cone_rays[col][row] for col in range(d)] for row in range(d)])
-    fq_p = flint.fmpq_mat([[p_vec[row]] for row in range(d)])
-    mu = fq_c.solve(fq_p)
+    det_c, adj_c = _fast_det_adj(cone_rays)
+    sgn_det = 1 if det_c > 0 else -1
+    flags = []
     for k in range(d):
-      if mu[k, 0] == 0:
+      num_k = sum(adj_c[k][row] * p_vec[row] for row in range(d)) * sgn_det
+      if num_k == 0:
         raise RuntimeError("Barvinok perturbation vector hit a cone wall.")
-    return tuple(0 if mu[k, 0] > 0 else 1 for k in range(d))
+      flags.append(0 if num_k > 0 else 1)
+    return tuple(flags)
 
   leaves: List[Tuple[int, Tuple[Tuple[int, ...], ...], Tuple[int, ...]]] = []
   stack: List[Tuple[int, Tuple[Tuple[int, ...], ...]]] = [(1, rays_t)]
 
   while stack:
     sgn, cur_rays = stack.pop()
-    fz_v = flint.fmpz_mat([[cur_rays[col][row] for col in range(d)] for row in range(d)])
-    g = abs(int(fz_v.det()))
+    det_v, adj_v = _fast_det_adj(cur_rays)
+    g = abs(det_v)
     if g <= max_leaf_index:
       leaves.append((sgn, cur_rays, _facet_open_flags(cur_rays)))
       continue
 
-    fq_v = flint.fmpq_mat([[cur_rays[col][row] for col in range(d)] for row in range(d)])
-    fq_inv = fq_v.inv()
-    b_rows = [[int(fq_inv[col, row] * g) for col in range(d)] for row in range(d)]
+    sgn_det = 1 if det_v > 0 else -1
+    b_rows = [[adj_v[col][row] * sgn_det for col in range(d)] for row in range(d)]
     lll_mat = flint.fmpz_mat(b_rows).lll()
 
     best_w = None
-    best_lam = None
+    best_lam_num = None
     best_max_num = None
     for r_i in range(d):
       m_vec = [int(lll_mat[r_i, c_j]) for c_j in range(d)]
@@ -323,15 +361,14 @@ def barvinok_decompose_cone(
           w_cand = [-x for x in w_cand]
         best_max_num = mx
         best_w = tuple(_primitive_int_vec(w_cand))
-        lam_q = fq_v.solve(flint.fmpq_mat([[int(x)] for x in best_w]))
-        best_lam = [lam_q[j, 0] for j in range(d)]
+        best_lam_num = [sum(adj_v[j][row] * best_w[row] for row in range(d)) * sgn_det for j in range(d)]
 
-    if best_w is None or max(abs(x) for x in best_lam) >= 1:
+    if best_w is None or max(abs(x) for x in best_lam_num) >= g:
       leaves.append((sgn, cur_rays, _facet_open_flags(cur_rays)))
       continue
 
     for j in range(d):
-      lj = best_lam[j]
+      lj = best_lam_num[j]
       if lj == 0:
         continue
       child_sgn = sgn if lj > 0 else -sgn

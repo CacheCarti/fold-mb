@@ -2210,3 +2210,20 @@ def test_phase2_fold_det_flint_and_aiger_parser():
   ver = verify_arithmetic_circuit_dag(gates, [ins[0]], [ins[1]], outs)
   assert ver["proven"] is True
 
+
+def test_phase2_smith_mcmillan_and_fast_barvinok():
+  """Verify Smith-McMillan 1D canonical form and closed-form 3D Barvinok speedup."""
+  from fold_mb.fold_det import smith_mcmillan_form_1d
+  from fold_mb.fold_toric import barvinok_hilbert_series
+
+  s = sp.Symbol("s")
+  g_mat = sp.Matrix([[1 / (s + 1), 1 / ((s + 1) * (s + 2))], [0, 1 / (s + 2)]])
+  sm = smith_mcmillan_form_1d(g_mat, s)
+  assert sm["normal_rank"] == 2
+  assert sp.simplify(sm["invariant_factors"][0] - 1 / ((s + 1) * (s + 2))) == 0
+  assert sm["invariant_factors"][1] == 1
+
+  t1, t2, t3 = sp.symbols("t1 t2 t3")
+  barv = barvinok_hilbert_series([(1, 0, 0), (0, 1, 0), (7, 19, 1009)], (t1, t2, t3), max_leaf_index=1)
+  assert barv["n_signed_cones"] == 17
+

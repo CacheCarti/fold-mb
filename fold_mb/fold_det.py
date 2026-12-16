@@ -215,3 +215,120 @@ def mimo_transfer_pfd(
         stats["spurious_denoms"] += nl_stats["spurious_denoms"]
 
   return {"shape": (rows, cols), "entries": decomposed, "stats": stats}
+
+
+def smith_mcmillan_form_1d(
+    transfer_matrix: sp.Matrix,
+    s_var: sp.Symbol,
+) -> Dict[str, object]:
+  """Compute the exact Smith-McMillan canonical form S(s) of a rational matrix G(s).
+
+  Clears the common monic denominator d(s) -> N(s) in Q[s]^{m x n}, computes the
+  Smith normal form of N(s) via exact polynomial Euclidean GCD steps, and returns
+  invariant factors (epsilon_i(s) / psi_i(s)) + transmission zeros & poles.
+  """
+  rows, cols = transfer_matrix.rows, transfer_matrix.cols
+  dens = []
+  rats = [[sp.together(transfer_matrix[i, j]) for j in range(cols)] for i in range(rows)]
+  for i in range(rows):
+    for j in range(cols):
+      _, d_ij = sp.fraction(rats[i][j])
+      if d_ij != 0:
+        dens.append(sp.Poly(sp.expand(d_ij), s_var))
+
+  d_lcm = sp.Poly(1, s_var)
+  for dp in dens:
+    d_lcm = sp.lcm(d_lcm, dp)
+  d_lcm_expr = d_lcm.as_expr()
+
+  p_mat = [[sp.Poly(sp.cancel(rats[i][j] * d_lcm_expr), s_var) for j in range(cols)] for i in range(rows)]
+
+  def _deg(p: sp.Poly) -> int:
+    return -1 if p.is_zero else int(p.total_degree())
+
+  k_max = min(rows, cols)
+  for k in range(k_max):
+    while True:
+      # Find nonzero entry in submatrix [k:, k:] of minimal degree
+      best_pos = None
+      best_d = None
+      for i in range(k, rows):
+        for j in range(k, cols):
+          dg = _deg(p_mat[i][j])
+          if dg >= 0 and (best_d is None or dg < best_d):
+            best_d = dg
+            best_pos = (i, j)
+      if best_pos is None:
+        break
+      pi, pj = best_pos
+      if pi != k:
+        p_mat[k], p_mat[pi] = p_mat[pi], p_mat[k]
+      if pj != k:
+        for r in range(rows):
+          p_mat[r][k], p_mat[r][pj] = p_mat[r][pj], p_mat[r][k]
+
+      piv = p_mat[k][k]
+      # Make pivot monic
+      lc = piv.LC()
+      if lc != 1:
+        p_mat[k] = [sp.Poly(x.as_expr() / lc, s_var) for x in p_mat[k]]
+        piv = p_mat[k][k]
+
+      changed = False
+      # Eliminate row k and col k
+      for i in range(k + 1, rows):
+        if not p_mat[i][k].is_zero:
+          q_p, r_p = sp.div(p_mat[i][k], piv, domain="QQ")
+          if not q_p.is_zero:
+            for c in range(k, cols):
+              p_mat[i][c] = sp.Poly(sp.expand(p_mat[i][c].as_expr() - q_p.as_expr() * p_mat[k][c].as_expr()), s_var)
+            changed = True
+          if not r_p.is_zero:
+            changed = True
+
+      for j in range(k + 1, cols):
+        if not p_mat[k][j].is_zero:
+          q_p, r_p = sp.div(p_mat[k][j], piv, domain="QQ")
+          if not q_p.is_zero:
+            for r in range(k, rows):
+              p_mat[r][j] = sp.Poly(sp.expand(p_mat[r][j].as_expr() - q_p.as_expr() * p_mat[r][k].as_expr()), s_var)
+            changed = True
+          if not r_p.is_zero:
+            changed = True
+
+      if not changed:
+        # Check divisibility of all remaining submatrix entries by piv
+        bad_entry = None
+        for i in range(k + 1, rows):
+          for j in range(k + 1, cols):
+            if not p_mat[i][j].is_zero:
+              _, rem_ij = sp.div(p_mat[i][j], piv, domain="QQ")
+              if not rem_ij.is_zero:
+                bad_entry = (i, j)
+                break
+          if bad_entry is not None:
+            break
+        if bad_entry is not None:
+          bi, _ = bad_entry
+          for c in range(k, cols):
+            p_mat[k][c] = sp.Poly(sp.expand(p_mat[k][c].as_expr() + p_mat[bi][c].as_expr()), s_var)
+          continue
+        break
+
+  diag_rat = []
+  sm_mat = sp.zeros(rows, cols)
+  for k in range(k_max):
+    pk = p_mat[k][k]
+    if pk.is_zero:
+      break
+    entry = sp.cancel(pk.as_expr() / d_lcm_expr)
+    diag_rat.append(entry)
+    sm_mat[k, k] = entry
+
+  return {
+      "smith_mcmillan": sm_mat,
+      "invariant_factors": diag_rat,
+      "common_denominator": d_lcm_expr,
+      "normal_rank": len(diag_rat),
+  }
+

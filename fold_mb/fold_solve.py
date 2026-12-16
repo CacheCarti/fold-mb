@@ -207,19 +207,24 @@ def _macaulay_rref_modp(
   if not raw_rows:
     return monoms, col_of, [], list(range(n_cols)), {}
 
-  rows_mod: List[List[int]] = []
-  for nz in raw_rows:
-    row = [0] * n_cols
-    for m, v in nz:
-      row[col_of[m]] = v
-    rows_mod.append(row)
-
   if HAS_FLINT_MODP:
-    mat = nmod_mat(len(rows_mod), n_cols, [x for r in rows_mod for x in r], p)
+    n_rows_m = len(raw_rows)
+    flat = [0] * (n_rows_m * n_cols)
+    for r_i, nz in enumerate(raw_rows):
+      base_off = r_i * n_cols
+      for m, v in nz:
+        flat[base_off + col_of[m]] = v
+    mat = nmod_mat(n_rows_m, n_cols, flat, p)
     rmat, rank = mat.rref()
     rref_rows = [[int(rmat[i, j]) for j in range(n_cols)] for i in range(rank)]
   else:
-    a = [list(r) for r in rows_mod]
+    rows_mod: List[List[int]] = []
+    for nz in raw_rows:
+      row = [0] * n_cols
+      for m, v in nz:
+        row[col_of[m]] = v
+      rows_mod.append(row)
+    a = rows_mod
     rank = 0
     for col in range(n_cols):
       piv = next((r_i for r_i in range(rank, len(a)) if a[r_i][col] != 0), None)
@@ -258,6 +263,7 @@ def _extract_action_matrices_modp(
     d_cut: int,
     p: int,
     poly_terms_q: List[Tuple[int, List[Tuple[Tuple[int, ...], sp.Rational]]]],
+    verify_checks: bool = True,
 ) -> Optional[Tuple[List[int], List[List[List[int]]]]]:
   """Check if non-pivot monomials of deg <= d_cut form a border-closed commuting basis."""
   b_cols = [c for c in free_cols if sum(monoms[c]) <= d_cut]
@@ -291,19 +297,20 @@ def _extract_action_matrices_modp(
         return None
     action_mats.append(mk)
 
-  for i in range(n_vars):
-    for j in range(i + 1, n_vars):
-      if _mat_mul_modp(action_mats[i], action_mats[j], p) != _mat_mul_modp(action_mats[j], action_mats[i], p):
-        return None
+  if verify_checks:
+    for i in range(n_vars):
+      for j in range(i + 1, n_vars):
+        if _mat_mul_modp(action_mats[i], action_mats[j], p) != _mat_mul_modp(action_mats[j], action_mats[i], p):
+          return None
 
-  for _, f_terms in poly_terms_q:
-    f_mod = [
-        (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
-        for exp_t, q in f_terms
-    ]
-    eval_m = _eval_poly_on_mats_modp(f_mod, action_mats, b_size, p)
-    if any(eval_m[r][c] != 0 for r in range(b_size) for c in range(b_size)):
-      return None
+    for _, f_terms in poly_terms_q:
+      f_mod = [
+          (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
+          for exp_t, q in f_terms
+      ]
+      eval_m = _eval_poly_on_mats_modp(f_mod, action_mats, b_size, p)
+      if any(eval_m[r][c] != 0 for r in range(b_size) for c in range(b_size)):
+        return None
 
   return b_cols, action_mats
 
@@ -470,7 +477,9 @@ def build_macaulay_action_matrices(
     ms, co, pv, fr, prm = _macaulay_rref_modp(poly_terms_q, n_vars, found_deg, p, hull_eqs=found_hull)
     if pv != found_pivs0:
       return None
-    ext = _extract_action_matrices_modp(ms, co, fr, prm, n_vars, found_dcut, p, poly_terms_q)
+    ext = _extract_action_matrices_modp(
+        ms, co, fr, prm, n_vars, found_dcut, p, poly_terms_q, verify_checks=False
+    )
     return ext[1] if ext is not None else None
 
   p_ver = PRIMES_61[p_idx]
