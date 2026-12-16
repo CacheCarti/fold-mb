@@ -1,0 +1,50 @@
+{
+  "16bit_wallace": {
+    "bits": 16,
+    "n_gates": 1408,
+    "fold_bool_sec": 0.0115,
+    "z3_sec": ">5s (timeout)",
+    "proven": true,
+    "speedup_vs_z3": 434.0
+  },
+  "32bit_wallace": {
+    "bits": 32,
+    "n_gates": 5888,
+    "fold_bool_sec": 0.081,
+    "z3_sec": ">5s (timeout)",
+    "proven": true,
+    "speedup_vs_z3": 61.7
+  },
+  "64bit_wallace": {
+    "bits": 64,
+    "n_gates": 24064,
+    "fold_bool_sec": 0.8783,
+    "z3_sec": ">5s (timeout)",
+    "proven": true,
+    "speedup_vs_z3": 5.7
+  },
+  "3d_pose_steady_state": {
+    "fold_solve_sec": 0.0509,
+    "msolve_sec": ">20s (timeout)",
+    "singular_slimgb_sec": 0.0,
+    "n_roots": 8,
+    "bkk_mixed_volume": 8
+  },
+  "planar_robot_ik": {
+    "fold_solve_sec": 0.0041,
+    "msolve_sec": 0.0014,
+    "distinct_real_roots": 4,
+    "bkk_mixed_volume": 4
+  },
+  "contingency_3x3_markov": {
+    "fold_toric_sec": 0.0075,
+    "4ti2_markov_sec": 0.0496,
+    "n_moves": 9,
+    "speedup_vs_4ti2": 6.6
+  },
+  "hilbert_cone_g3": {
+    "fold_toric_sec": 0.0023,
+    "normaliz_sec": ">30s (timeout)",
+    "torsion_index": 3
+  }
+}
