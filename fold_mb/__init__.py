@@ -160,7 +160,7 @@ from .sparse_reconstruct import (
     reduce_topology_end_to_end,
 )
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"
 
 __all__ = [
     "__version__",

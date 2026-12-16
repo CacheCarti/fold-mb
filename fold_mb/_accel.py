@@ -19,8 +19,6 @@ except ImportError:
     _core = None
     HAS_CPP_CORE = False
 
-BACKEND = "cpp_core" if HAS_CPP_CORE else ("numba" if HAS_NUMBA else "python")
-
 
 import numpy as np
 
@@ -36,6 +34,8 @@ except ImportError:
     if args and callable(args[0]):
       return args[0]
     return _wrap
+
+BACKEND = "cpp_core" if HAS_CPP_CORE else ("numba" if HAS_NUMBA else "python")
 
 
 @njit(cache=True)

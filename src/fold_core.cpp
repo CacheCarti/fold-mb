@@ -10,8 +10,12 @@
 #include <cmath>
 #include <complex>
 #include <algorithm>
+#include <bit>
 #include <tuple>
 #include <utility>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -22,6 +26,12 @@ namespace py = pybind11;
 inline uint64_t mulmod_61(uint64_t a, uint64_t b, uint64_t p) {
 #if defined(__SIZEOF_INT128__)
     return static_cast<uint64_t>((static_cast<unsigned __int128>(a % p) * (b % p)) % p);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    uint64_t hi = 0;
+    uint64_t lo = _umul128(a % p, b % p, &hi);
+    uint64_t rem = 0;
+    _udiv128(hi, lo, p, &rem);
+    return rem;
 #else
     uint64_t res = 0;
     a %= p; b %= p;
@@ -704,7 +714,7 @@ std::pair<bool, std::vector<uint64_t>> f2_bitpacked_solve_cpp(
     auto highest_bit = [](const std::vector<uint64_t>& w) -> int64_t {
         for (int64_t i = static_cast<int64_t>(w.size()) - 1; i >= 0; --i) {
             if (w[i] != 0ULL) {
-                return i * 64 + (63 - __builtin_clzll(w[i]));
+                return i * 64 + static_cast<int64_t>(std::bit_width(w[i]) - 1);
             }
         }
         return -1;
