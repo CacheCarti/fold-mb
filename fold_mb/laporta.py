@@ -294,19 +294,33 @@ def _solve_sparse_laporta_system(
   dm_B = DomainMatrix.from_Matrix(Bsel).to_field()
   dm_C = DomainMatrix.from_Matrix(Csel).to_field()
   dm_B, dm_C = dm_B.unify(dm_C)
-  sol_dm = dm_B.lu_solve(-dm_C)
-
+  n_unk = len(top_unknowns)
+  n_mas = len(all_masters)
   col_unk = {u: i for i, u in enumerate(top_unknowns)}
   reductions = {("J",) + top_master: {("J",) + top_master: sp.Integer(1)}}
+
+  # Use exact RREF on [Bsel | -Csel] so underdetermined higher-dot Laporta systems
+  # still extract every uniquely solved target integral cleanly without lu_solve failure.
+  aug_mat = sp.Matrix.hstack(Bsel, -Csel)
+  dm_aug = DomainMatrix.from_Matrix(aug_mat).to_field()
+  rref_dm, pivots = dm_aug.rref()
+  piv_row_by_col = {col: row for row, col in enumerate(pivots) if col < n_unk}
+
   for tgt in targets:
     t_nu = tgt[1:]
     if t_nu == top_master:
       continue
     if t_nu in col_unk:
       ti = col_unk[t_nu]
+      if ti not in piv_row_by_col:
+        raise NotImplementedError(f"Target {tgt} underdetermined by Laporta equations (increase max_extra_dots)")
+      r_idx = piv_row_by_col[ti]
+      # Check if target depends on any non-master unknown
+      if any(rref_dm[r_idx, c_k].element != 0 for c_k in range(n_unk) if c_k != ti):
+        raise NotImplementedError(f"Target {tgt} still coupled to unreduced integrals")
       expr_map = {}
       for j, m_key in enumerate(all_masters):
-        coeff = sol_dm[ti, j].element.as_expr()
+        coeff = rref_dm[r_idx, n_unk + j].element.as_expr()
         if coeff != 0:
           expr_map[m_key] = sp.factor(coeff)
       reductions[tgt] = expr_map
@@ -331,9 +345,12 @@ def reduce_mb_family(
 
   t0 = time.perf_counter()
   loop_momenta = tuple(loop_momenta)
-  propagators = list(propagators)
-  E = len(propagators)
   kin_subs = kin_subs or {}
+  propagators = [
+      (q, sp.sympify(m2).subs(kin_subs) if kin_subs else m2, pw)
+      for q, m2, pw in propagators
+  ]
+  E = len(propagators)
 
   if (
       len(loop_momenta) == 2

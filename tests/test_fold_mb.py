@@ -2227,3 +2227,38 @@ def test_phase2_smith_mcmillan_and_fast_barvinok():
   barv = barvinok_hilbert_series([(1, 0, 0), (0, 1, 0), (7, 19, 1009)], (t1, t2, t3), max_leaf_index=1)
   assert barv["n_signed_cones"] == 17
 
+
+def test_wide_pass1_15_denoms_and_equal_mass_laporta():
+  """Verify wide-key Pass 1 (M=15 > 13) and numeric equal-mass Laporta reduction."""
+  from fold_mb.laporta import reduce_mb_family
+  from fold_mb.nbc_pfd import fold_mb_nbc_reduce
+
+  z1, z2, z3 = sp.symbols("z1 z2 z3")
+  denoms_15 = [
+      ("D0", z1), ("D1", z2), ("D2", z3),
+      ("D3", z1 + 1), ("D4", z2 + 1), ("D5", z3 + 1),
+      ("D6", z1 + z2 + 1), ("D7", z2 + z3 + 1), ("D8", z1 + z3 + 1),
+      ("D9", z1 + 2), ("D10", z2 + 2), ("D11", z3 + 2),
+      ("D12", z1 - z2 + 3), ("D13", z2 - z3 + 3), ("D14", z1 + z2 + z3 + 1),
+  ]
+  pw_15 = (1,) * 15
+  nbc15, _, _, _ = fold_mb_nbc_reduce(sp.Integer(1), denoms_15, (z1, z2, z3), init_m=pw_15, backend="modp")
+  dmap = dict(denoms_15)
+  sub = {z1: sp.Rational(2, 3), z2: sp.Rational(5, 7), z3: sp.Rational(11, 13)}
+  orig = sp.Integer(1) / sp.Mul(*(d.subs(sub) for _, d in denoms_15))
+  recon = sum(
+      (c.subs(sub) if hasattr(c, "subs") else c) / sp.Mul(*(dmap[l].subs(sub) ** pw for l, pw in zip(*k)))
+      for k, c in nbc15.items()
+  )
+  assert recon - orig == 0
+
+  k1, p, d, m1, m2 = sp.symbols("k1 p d m1 m2")
+  red, masters, *_ = reduce_mb_family(
+      (k1,), [(k1, m1**2, 1), (k1 + p, m2**2, 1)], d,
+      kin_subs={p**2: 3, m1**2: 1, m2**2: 1}, max_extra_dots=1, symbolic=False,
+  )
+  assert masters == [("J", 1, 1), ("J", 1, 0)]
+  assert sp.simplify(red[("J", 2, 1)][("J", 1, 1)] - (3 - d) / 7) == 0
+  assert sp.simplify(red[("J", 2, 1)][("J", 1, 0)] - (2 - d) / 14) == 0
+
+

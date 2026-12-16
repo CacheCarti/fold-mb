@@ -5,6 +5,7 @@
 #include <pybind11/stl.h>
 
 #include <cstdint>
+#include <array>
 #include <vector>
 #include <queue>
 #include <cmath>
@@ -330,6 +331,209 @@ std::vector<std::pair<std::vector<uint64_t>, std::vector<int64_t>>> pass1_heap_p
         );
     }
     return results;
+}
+
+struct WideArena {
+    int64_t M;
+    size_t cap;
+    uint64_t mask;
+    std::vector<uint8_t> keys;
+    std::vector<uint16_t> sums;
+    std::vector<uint64_t> supps;
+    std::vector<int64_t> vals;
+    std::vector<uint8_t> used;
+    size_t count;
+
+    WideArena(int64_t m_dim, size_t init_cap = 65536)
+        : M(m_dim), cap(init_cap), mask(init_cap - 1), count(0) {
+        keys.resize(cap * 64, 0);
+        sums.resize(cap, 0);
+        supps.resize(cap, 0);
+        vals.resize(cap, 0);
+        used.resize(cap, 0);
+    }
+
+    static inline uint64_t hash_bytes(const uint8_t* ptr, int64_t len) {
+        uint64_t h = 0x9E3779B97F4A7C15ULL;
+        for (int64_t i = 0; i < len; ++i) {
+            h ^= static_cast<uint64_t>(ptr[i]) + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+        }
+        h ^= (h >> 33);
+        h *= 0xFF51AFD7ED558CCDULL;
+        h ^= (h >> 33);
+        return h;
+    }
+
+    void rehash() {
+        size_t new_cap = cap * 2;
+        uint64_t new_mask = new_cap - 1;
+        std::vector<uint8_t> nk(new_cap * 64, 0);
+        std::vector<uint16_t> ns(new_cap, 0);
+        std::vector<uint64_t> nsup(new_cap, 0);
+        std::vector<int64_t> nv(new_cap, 0);
+        std::vector<uint8_t> nu(new_cap, 0);
+        size_t new_cnt = 0;
+        for (size_t i = 0; i < cap; ++i) {
+            if (used[i] && vals[i] != 0) {
+                const uint8_t* kp = &keys[i * 64];
+                size_t slot = static_cast<size_t>(hash_bytes(kp, M) & new_mask);
+                while (nu[slot]) slot = (slot + 1) & new_mask;
+                nu[slot] = 1;
+                std::copy(kp, kp + M, &nk[slot * 64]);
+                ns[slot] = sums[i];
+                nsup[slot] = supps[i];
+                nv[slot] = vals[i];
+                new_cnt++;
+            }
+        }
+        cap = new_cap;
+        mask = new_mask;
+        keys = std::move(nk);
+        sums = std::move(ns);
+        supps = std::move(nsup);
+        vals = std::move(nv);
+        used = std::move(nu);
+        count = new_cnt;
+    }
+
+    std::pair<bool, size_t> lookup_or_insert(const uint8_t* key, uint16_t sm, uint64_t supp, int64_t add_val, int64_t p) {
+        if (count * 10 >= cap * 6) rehash();
+        size_t slot = static_cast<size_t>(hash_bytes(key, M) & mask);
+        while (used[slot]) {
+            if (std::equal(key, key + M, &keys[slot * 64])) {
+                int64_t nv = vals[slot] + add_val;
+                if (nv >= p) nv -= p;
+                vals[slot] = nv;
+                return {false, slot};
+            }
+            slot = (slot + 1) & mask;
+        }
+        used[slot] = 1;
+        std::copy(key, key + M, &keys[slot * 64]);
+        sums[slot] = sm;
+        supps[slot] = supp;
+        vals[slot] = add_val;
+        count++;
+        return {true, slot};
+    }
+
+    int64_t pop_val(const uint8_t* key) {
+        size_t slot = static_cast<size_t>(hash_bytes(key, M) & mask);
+        while (used[slot]) {
+            if (std::equal(key, key + M, &keys[slot * 64])) {
+                int64_t v = vals[slot];
+                vals[slot] = 0;
+                return v;
+            }
+            slot = (slot + 1) & mask;
+        }
+        return 0;
+    }
+};
+
+std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_peel_wide_modp_cpp(
+    const std::vector<uint8_t>& init_arr,
+    int64_t n_circ,
+    const std::vector<uint64_t>& sub_masks,
+    const std::vector<uint64_t>& bc_masks,
+    const std::vector<uint8_t>& is_affine,
+    const std::vector<int64_t>& circ_lens,
+    const std::vector<int64_t>& flat_indices,
+    const std::vector<int64_t>& flat_coeffs,
+    int64_t max_clen,
+    int64_t p
+) {
+    int64_t M = static_cast<int64_t>(init_arr.size());
+    WideArena ht(M, 65536);
+
+    struct HeapItem {
+        uint16_t sum;
+        std::array<uint8_t, 64> key;
+        bool operator<(const HeapItem& o) const {
+            if (sum != o.sum) return sum < o.sum;
+            return std::lexicographical_compare(key.begin(), key.end(), o.key.begin(), o.key.end());
+        }
+    };
+    std::priority_queue<HeapItem> heap;
+
+    HeapItem root;
+    root.key.fill(0);
+    uint16_t init_sum = 0;
+    uint64_t init_supp = 0;
+    for (int64_t i = 0; i < M; ++i) {
+        root.key[i] = init_arr[i];
+        init_sum += init_arr[i];
+        if (init_arr[i] > 0) init_supp |= (1ULL << i);
+    }
+    root.sum = init_sum;
+    ht.lookup_or_insert(root.key.data(), init_sum, init_supp, 1, p);
+    heap.push(root);
+
+    std::vector<std::vector<uint8_t>> leaf_keys;
+    std::vector<int64_t> leaf_vals;
+
+    while (!heap.empty()) {
+        HeapItem cur = heap.top();
+        heap.pop();
+        int64_t coeff = ht.pop_val(cur.key.data());
+        if (coeff == 0) continue;
+
+        uint64_t supp_mask = 0;
+        for (int64_t i = 0; i < M; ++i) {
+            if (cur.key[i] > 0) supp_mask |= (1ULL << i);
+        }
+
+        int64_t matched_c = -1;
+        for (int64_t c = 0; c < n_circ; ++c) {
+            if (is_affine[c]) {
+                if ((supp_mask & sub_masks[c]) == sub_masks[c]) { matched_c = c; break; }
+            } else {
+                if ((supp_mask & bc_masks[c]) == bc_masks[c]) { matched_c = c; break; }
+            }
+        }
+
+        if (matched_c < 0) {
+            leaf_keys.emplace_back(cur.key.begin(), cur.key.begin() + M);
+            leaf_vals.push_back(coeff);
+            continue;
+        }
+
+        int64_t c = matched_c;
+        int64_t clen = circ_lens[c];
+        size_t c_offset = static_cast<size_t>(c * max_clen);
+
+        if (is_affine[c]) {
+            for (int64_t k = 0; k < clen; ++k) {
+                int64_t idx_i = flat_indices[c_offset + k];
+                int64_t step_v = mulmod_61(coeff, flat_coeffs[c_offset + k], p);
+                if (step_v == 0) continue;
+                HeapItem nxt = cur;
+                nxt.key[idx_i] -= 1;
+                nxt.sum -= 1;
+                uint64_t ns = supp_mask;
+                if (nxt.key[idx_i] == 0) ns &= ~(1ULL << idx_i);
+                if (ht.lookup_or_insert(nxt.key.data(), nxt.sum, ns, step_v, p).first) {
+                    heap.push(nxt);
+                }
+            }
+        } else {
+            int64_t i_max = flat_indices[c_offset + clen - 1];
+            for (int64_t k = 0; k < clen - 1; ++k) {
+                int64_t idx_i = flat_indices[c_offset + k];
+                int64_t step_v = mulmod_61(coeff, flat_coeffs[c_offset + k], p);
+                if (step_v == 0) continue;
+                HeapItem nxt = cur;
+                nxt.key[idx_i] -= 1;
+                nxt.key[i_max] += 1;
+                uint64_t ns = supp_mask | (1ULL << i_max);
+                if (nxt.key[idx_i] == 0) ns &= ~(1ULL << idx_i);
+                if (ht.lookup_or_insert(nxt.key.data(), nxt.sum, ns, step_v, p).first) {
+                    heap.push(nxt);
+                }
+            }
+        }
+    }
+    return {leaf_keys, leaf_vals};
 }
 
 std::pair<std::vector<int64_t>, std::vector<int64_t>> peel_1d_linear_modp_cpp(
@@ -992,6 +1196,7 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_cols"), py::arg("row_cols"), py::arg("row_vals"), py::arg("rhs"),
           py::arg("p"), py::arg("max_markowitz_score") = 4);
     m.def("pass1_heap_peel_modp", &pass1_heap_peel_modp_cpp, "C++20 DAG topological max-heap Pass 1");
+    m.def("pass1_heap_peel_wide_modp", &pass1_heap_peel_wide_modp_cpp, "C++20 wide-key (M<=64) DAG Pass 1");
     m.def("pass1_heap_peel_multi_prime", &pass1_heap_peel_multi_prime_cpp, "OpenMP multi-prime Pass 1 peeling");
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");
     m.def("f2_bitpacked_solve", &f2_bitpacked_solve_cpp, "C++20 64-bit word-packed F_2 Gaussian elimination");

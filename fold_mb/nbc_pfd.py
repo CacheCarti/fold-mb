@@ -583,6 +583,14 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
             sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
         )
       return {int(k): int(v) for k, v in zip(lk, lv) if v != 0}
+    if HAS_CPP_CORE:
+      ost, ov = _core.pass1_heap_peel_wide_modp(
+          init_arr.tolist(), int(n_circ),
+          sub_masks.tolist(), bc_masks.tolist(), is_affine.tolist(),
+          circ_lens.tolist(), circ_indices.reshape(-1).tolist(),
+          step_coeffs.reshape(-1).tolist(), int(max_clen), int(p_mod),
+      )
+      return {tuple(int(x) for x in ost[idx]): int(ov[idx]) for idx in range(len(ov)) if ov[idx] != 0}
     ost, ov = pass1_heap_peel_wide_modp_jit(
         init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens, circ_indices, step_coeffs, p_mod,
     )
