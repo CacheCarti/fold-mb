@@ -25,7 +25,7 @@
   },
   "3d_pose_steady_state": {
     "fold_solve_sec": 0.0509,
-    "msolve_sec": ">20s (timeout)",
+    "msolve_sec": 0.01,
     "singular_slimgb_sec": 0.0,
     "n_roots": 8,
     "bkk_mixed_volume": 8
@@ -44,7 +44,8 @@
   },
   "hilbert_cone_g3": {
     "fold_toric_sec": 0.0023,
-    "normaliz_sec": ">30s (timeout)",
-    "torsion_index": 3
+    "normaliz_sec": 0.14,
+    "torsion_index": 3,
+    "speedup_vs_normaliz": 60.9
   }
 }

@@ -221,12 +221,12 @@ def bench_toric_vs_4ti2_and_normaliz():
 cone 2
 1 0
 1 3
-hilbert_series
+HilbertSeries
 """
   with open("/tmp/cone3.in", "w") as f:
     f.write(norm_in)
   dt_norm_run, _, _, c_norm = run_cmd("normaliz /tmp/cone3.in", timeout=30)
-  val_norm = round(dt_norm_run, 4) if c_norm == 0 else ">30s (timeout)"
+  val_norm = round(dt_norm_run, 4) if c_norm == 0 else ("TIMEOUT" if dt_norm_run >= 30 else f"ERR({c_norm})")
 
   t0 = time.perf_counter()
   res_hilb3 = dual_cone_lattice_hilbert([(1, 0), (1, 3)], (t1, t2))
