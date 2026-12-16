@@ -6,6 +6,9 @@
 
 #include <cstdint>
 #include <array>
+#include <atomic>
+#include <cstring>
+#include <numeric>
 #include <vector>
 #include <queue>
 #include <cmath>
@@ -333,24 +336,174 @@ std::vector<std::pair<std::vector<uint64_t>, std::vector<int64_t>>> pass1_heap_p
     return results;
 }
 
+inline bool two_sq_gt_m(int64_t r, int64_t m) {
+    uint64_t ur = static_cast<uint64_t>(r < 0 ? -r : r);
+#if defined(__SIZEOF_INT128__)
+    return (static_cast<unsigned __int128>(2) * ur * ur) > static_cast<unsigned __int128>(m);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    uint64_t hi = 0;
+    uint64_t lo = _umul128(ur, ur, &hi);
+    uint64_t hi2 = (hi << 1) | (lo >> 63);
+    uint64_t lo2 = lo << 1;
+    return (hi2 > 0) || (lo2 > static_cast<uint64_t>(m));
+#else
+    return ur > 1073741823ULL || (2ULL * ur * ur > static_cast<uint64_t>(m));
+#endif
+}
+
+inline bool two_sq_ge_m(int64_t r, int64_t m) {
+    uint64_t ur = static_cast<uint64_t>(r < 0 ? -r : r);
+#if defined(__SIZEOF_INT128__)
+    return (static_cast<unsigned __int128>(2) * ur * ur) >= static_cast<unsigned __int128>(m);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    uint64_t hi = 0;
+    uint64_t lo = _umul128(ur, ur, &hi);
+    uint64_t hi2 = (hi << 1) | (lo >> 63);
+    uint64_t lo2 = lo << 1;
+    return (hi2 > 0) || (lo2 >= static_cast<uint64_t>(m));
+#else
+    return ur > 1073741823ULL || (2ULL * ur * ur >= static_cast<uint64_t>(m));
+#endif
+}
+
+inline bool wang_1prime_verify(
+    int64_t val0, int64_t p0,
+    int64_t val1, int64_t p1,
+    int64_t& num_out, int64_t& den_out
+) {
+    int64_t a = val0 % p0;
+    if (a < 0) a += p0;
+    if (a == 0) {
+        if ((val1 % p1) != 0) return false;
+        num_out = 0; den_out = 1;
+        return true;
+    }
+    int64_t r0 = p0, r1 = a;
+    int64_t t0 = 0, t1 = 1;
+    while (two_sq_gt_m(r1, p0)) {
+        int64_t q = r0 / r1;
+        int64_t nr = r0 - q * r1; r0 = r1; r1 = nr;
+        int64_t nt = t0 - q * t1; t0 = t1; t1 = nt;
+    }
+    if (t1 < 0) { r1 = -r1; t1 = -t1; }
+    int64_t abs_r1 = r1 < 0 ? -r1 : r1;
+    if (t1 == 0 || two_sq_ge_m(t1, p0) || std::gcd(abs_r1, t1) != 1) {
+        return false;
+    }
+    int64_t t1_mod = t1 % p1;
+    if (t1_mod == 0) return false;
+    int64_t v1 = val1 % p1;
+    if (v1 < 0) v1 += p1;
+    int64_t lhs = r1 % p1;
+    if (lhs < 0) lhs += p1;
+    int64_t rhs = static_cast<int64_t>(mulmod_61(static_cast<uint64_t>(v1), static_cast<uint64_t>(t1_mod), static_cast<uint64_t>(p1)));
+    if (lhs != rhs) return false;
+    num_out = r1;
+    den_out = t1;
+    return true;
+}
+
+std::tuple<bool, std::vector<uint64_t>, std::vector<int64_t>, std::vector<int64_t>>
+pass1_heap_peel_2prime_wang_cpp(
+    uint64_t init_key,
+    int64_t M,
+    int64_t bits_per_entry,
+    int64_t n_circ,
+    const std::vector<uint64_t>& sub_masks,
+    const std::vector<uint64_t>& bc_masks,
+    const std::vector<uint8_t>& is_affine,
+    const std::vector<int64_t>& circ_lens,
+    const std::vector<int64_t>& flat_indices,
+    const std::vector<int64_t>& flat_coeffs_0,
+    const std::vector<int64_t>& flat_coeffs_1,
+    int64_t max_clen,
+    int64_t p0,
+    int64_t p1
+) {
+    std::pair<std::vector<uint64_t>, std::vector<int64_t>> r0, r1;
+    #pragma omp parallel for schedule(static)
+    for (int64_t pi = 0; pi < 2; ++pi) {
+        if (pi == 0) {
+            r0 = pass1_heap_peel_modp_cpp(
+                init_key, M, bits_per_entry, n_circ, sub_masks, bc_masks,
+                is_affine, circ_lens, flat_indices, flat_coeffs_0, max_clen, p0
+            );
+        } else {
+            r1 = pass1_heap_peel_modp_cpp(
+                init_key, M, bits_per_entry, n_circ, sub_masks, bc_masks,
+                is_affine, circ_lens, flat_indices, flat_coeffs_1, max_clen, p1
+            );
+        }
+    }
+
+    // Two-pointer merge over descending leaf keys
+    std::vector<uint64_t> m_keys;
+    std::vector<int64_t> m_v0, m_v1;
+    size_t n0 = r0.first.size(), n1 = r1.first.size();
+    m_keys.reserve(std::max(n0, n1));
+    m_v0.reserve(std::max(n0, n1));
+    m_v1.reserve(std::max(n0, n1));
+    size_t i = 0, j = 0;
+    while (i < n0 || j < n1) {
+        if (j >= n1 || (i < n0 && r0.first[i] > r1.first[j])) {
+            m_keys.push_back(r0.first[i]); m_v0.push_back(r0.second[i]); m_v1.push_back(0);
+            i++;
+        } else if (i >= n0 || r1.first[j] > r0.first[i]) {
+            m_keys.push_back(r1.first[j]); m_v0.push_back(0); m_v1.push_back(r1.second[j]);
+            j++;
+        } else {
+            m_keys.push_back(r0.first[i]); m_v0.push_back(r0.second[i]); m_v1.push_back(r1.second[j]);
+            i++; j++;
+        }
+    }
+
+    int64_t n_tot = static_cast<int64_t>(m_keys.size());
+    std::vector<int64_t> nums(n_tot, 0), dens(n_tot, 1);
+    std::atomic<bool> all_ok{true};
+    #pragma omp parallel for schedule(static) if (n_tot > 256)
+    for (int64_t k = 0; k < n_tot; ++k) {
+        if (!all_ok.load(std::memory_order_relaxed)) continue;
+        int64_t num_v = 0, den_v = 1;
+        if (!wang_1prime_verify(m_v0[k], p0, m_v1[k], p1, num_v, den_v)) {
+            all_ok.store(false, std::memory_order_relaxed);
+        } else {
+            nums[k] = num_v;
+            dens[k] = den_v;
+        }
+    }
+    if (!all_ok.load()) return {false, {}, {}, {}};
+
+    std::vector<uint64_t> out_k;
+    std::vector<int64_t> out_n, out_d;
+    out_k.reserve(n_tot); out_n.reserve(n_tot); out_d.reserve(n_tot);
+    for (int64_t k = 0; k < n_tot; ++k) {
+        if (nums[k] != 0) {
+            out_k.push_back(m_keys[k]);
+            out_n.push_back(nums[k]);
+            out_d.push_back(dens[k]);
+        }
+    }
+    return {true, std::move(out_k), std::move(out_n), std::move(out_d)};
+}
+
 struct WideArena {
     int64_t M;
     size_t cap;
     uint64_t mask;
+    std::vector<int32_t> slots;
     std::vector<uint8_t> keys;
     std::vector<uint16_t> sums;
     std::vector<uint64_t> supps;
     std::vector<int64_t> vals;
-    std::vector<uint8_t> used;
-    size_t count;
+    size_t num_entries;
 
     WideArena(int64_t m_dim, size_t init_cap = 65536)
-        : M(m_dim), cap(init_cap), mask(init_cap - 1), count(0) {
-        keys.resize(cap * 64, 0);
-        sums.resize(cap, 0);
-        supps.resize(cap, 0);
-        vals.resize(cap, 0);
-        used.resize(cap, 0);
+        : M(m_dim), cap(init_cap), mask(init_cap - 1), num_entries(0) {
+        slots.assign(cap, -1);
+        keys.reserve(init_cap * 64);
+        sums.reserve(init_cap);
+        supps.reserve(init_cap);
+        vals.reserve(init_cap);
     }
 
     static inline uint64_t hash_bytes(const uint8_t* ptr, int64_t len) {
@@ -367,71 +520,62 @@ struct WideArena {
     void rehash() {
         size_t new_cap = cap * 2;
         uint64_t new_mask = new_cap - 1;
-        std::vector<uint8_t> nk(new_cap * 64, 0);
-        std::vector<uint16_t> ns(new_cap, 0);
-        std::vector<uint64_t> nsup(new_cap, 0);
-        std::vector<int64_t> nv(new_cap, 0);
-        std::vector<uint8_t> nu(new_cap, 0);
-        size_t new_cnt = 0;
-        for (size_t i = 0; i < cap; ++i) {
-            if (used[i] && vals[i] != 0) {
-                const uint8_t* kp = &keys[i * 64];
-                size_t slot = static_cast<size_t>(hash_bytes(kp, M) & new_mask);
-                while (nu[slot]) slot = (slot + 1) & new_mask;
-                nu[slot] = 1;
-                std::copy(kp, kp + M, &nk[slot * 64]);
-                ns[slot] = sums[i];
-                nsup[slot] = supps[i];
-                nv[slot] = vals[i];
-                new_cnt++;
-            }
+        std::vector<int32_t> nslots(new_cap, -1);
+        for (size_t id = 0; id < num_entries; ++id) {
+            if (vals[id] == 0) continue;
+            const uint8_t* kp = &keys[id * 64];
+            size_t slot = static_cast<size_t>(hash_bytes(kp, M) & new_mask);
+            while (nslots[slot] >= 0) slot = (slot + 1) & new_mask;
+            nslots[slot] = static_cast<int32_t>(id);
         }
         cap = new_cap;
         mask = new_mask;
-        keys = std::move(nk);
-        sums = std::move(ns);
-        supps = std::move(nsup);
-        vals = std::move(nv);
-        used = std::move(nu);
-        count = new_cnt;
+        slots = std::move(nslots);
     }
 
-    std::pair<bool, size_t> lookup_or_insert(const uint8_t* key, uint16_t sm, uint64_t supp, int64_t add_val, int64_t p) {
-        if (count * 10 >= cap * 6) rehash();
+    std::pair<bool, uint32_t> lookup_or_insert(const uint8_t* key, uint16_t sm, uint64_t supp, int64_t add_val, int64_t p) {
+        if (num_entries * 10 >= cap * 6) rehash();
         size_t slot = static_cast<size_t>(hash_bytes(key, M) & mask);
-        while (used[slot]) {
-            if (std::equal(key, key + M, &keys[slot * 64])) {
-                int64_t nv = vals[slot] + add_val;
+        while (slots[slot] >= 0) {
+            int32_t id = slots[slot];
+            if (std::memcmp(key, &keys[static_cast<size_t>(id) * 64], static_cast<size_t>(M)) == 0) {
+                int64_t nv = vals[id] + add_val;
                 if (nv >= p) nv -= p;
-                vals[slot] = nv;
-                return {false, slot};
+                vals[id] = nv;
+                return {false, static_cast<uint32_t>(id)};
             }
             slot = (slot + 1) & mask;
         }
-        used[slot] = 1;
-        std::copy(key, key + M, &keys[slot * 64]);
-        sums[slot] = sm;
-        supps[slot] = supp;
-        vals[slot] = add_val;
-        count++;
-        return {true, slot};
+        uint32_t new_id = static_cast<uint32_t>(num_entries);
+        num_entries++;
+        keys.resize(num_entries * 64, 0);
+        std::memcpy(&keys[static_cast<size_t>(new_id) * 64], key, static_cast<size_t>(M));
+        sums.push_back(sm);
+        supps.push_back(supp);
+        vals.push_back(add_val);
+        slots[slot] = static_cast<int32_t>(new_id);
+        return {true, new_id};
     }
 
-    int64_t pop_val(const uint8_t* key) {
-        size_t slot = static_cast<size_t>(hash_bytes(key, M) & mask);
-        while (used[slot]) {
-            if (std::equal(key, key + M, &keys[slot * 64])) {
-                int64_t v = vals[slot];
-                vals[slot] = 0;
-                return v;
-            }
-            slot = (slot + 1) & mask;
-        }
-        return 0;
+    int64_t pop_val_id(uint32_t id) {
+        int64_t v = vals[id];
+        vals[id] = 0;
+        return v;
     }
 };
 
-std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_peel_wide_modp_cpp(
+struct WideHeapCmp {
+    const WideArena* arena;
+    int64_t M;
+    bool operator()(uint32_t a, uint32_t b) const {
+        if (arena->sums[a] != arena->sums[b]) return arena->sums[a] < arena->sums[b];
+        return std::memcmp(&arena->keys[static_cast<size_t>(a) * 64],
+                           &arena->keys[static_cast<size_t>(b) * 64],
+                           static_cast<size_t>(M)) < 0;
+    }
+};
+
+std::pair<std::vector<uint8_t>, std::vector<int64_t>> pass1_heap_peel_wide_flat_cpp(
     const std::vector<uint8_t>& init_arr,
     int64_t n_circ,
     const std::vector<uint64_t>& sub_masks,
@@ -445,44 +589,30 @@ std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_pe
 ) {
     int64_t M = static_cast<int64_t>(init_arr.size());
     WideArena ht(M, 65536);
+    WideHeapCmp cmp{&ht, M};
+    std::priority_queue<uint32_t, std::vector<uint32_t>, WideHeapCmp> heap(cmp);
 
-    struct HeapItem {
-        uint16_t sum;
-        std::array<uint8_t, 64> key;
-        bool operator<(const HeapItem& o) const {
-            if (sum != o.sum) return sum < o.sum;
-            return std::lexicographical_compare(key.begin(), key.end(), o.key.begin(), o.key.end());
-        }
-    };
-    std::priority_queue<HeapItem> heap;
-
-    HeapItem root;
-    root.key.fill(0);
+    std::array<uint8_t, 64> tmp_key{};
     uint16_t init_sum = 0;
     uint64_t init_supp = 0;
     for (int64_t i = 0; i < M; ++i) {
-        root.key[i] = init_arr[i];
+        tmp_key[i] = init_arr[i];
         init_sum += init_arr[i];
         if (init_arr[i] > 0) init_supp |= (1ULL << i);
     }
-    root.sum = init_sum;
-    ht.lookup_or_insert(root.key.data(), init_sum, init_supp, 1, p);
-    heap.push(root);
+    auto [_, root_id] = ht.lookup_or_insert(tmp_key.data(), init_sum, init_supp, 1, p);
+    heap.push(root_id);
 
-    std::vector<std::vector<uint8_t>> leaf_keys;
+    std::vector<uint8_t> leaf_flat;
     std::vector<int64_t> leaf_vals;
 
     while (!heap.empty()) {
-        HeapItem cur = heap.top();
+        uint32_t cur_id = heap.top();
         heap.pop();
-        int64_t coeff = ht.pop_val(cur.key.data());
+        int64_t coeff = ht.pop_val_id(cur_id);
         if (coeff == 0) continue;
 
-        uint64_t supp_mask = 0;
-        for (int64_t i = 0; i < M; ++i) {
-            if (cur.key[i] > 0) supp_mask |= (1ULL << i);
-        }
-
+        uint64_t supp_mask = ht.supps[cur_id];
         int64_t matched_c = -1;
         for (int64_t c = 0; c < n_circ; ++c) {
             if (is_affine[c]) {
@@ -493,11 +623,14 @@ std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_pe
         }
 
         if (matched_c < 0) {
-            leaf_keys.emplace_back(cur.key.begin(), cur.key.begin() + M);
+            const uint8_t* kp = &ht.keys[static_cast<size_t>(cur_id) * 64];
+            leaf_flat.insert(leaf_flat.end(), kp, kp + M);
             leaf_vals.push_back(coeff);
             continue;
         }
 
+        uint16_t cur_sum = ht.sums[cur_id];
+        std::memcpy(tmp_key.data(), &ht.keys[static_cast<size_t>(cur_id) * 64], static_cast<size_t>(M));
         int64_t c = matched_c;
         int64_t clen = circ_lens[c];
         size_t c_offset = static_cast<size_t>(c * max_clen);
@@ -507,14 +640,11 @@ std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_pe
                 int64_t idx_i = flat_indices[c_offset + k];
                 int64_t step_v = mulmod_61(coeff, flat_coeffs[c_offset + k], p);
                 if (step_v == 0) continue;
-                HeapItem nxt = cur;
-                nxt.key[idx_i] -= 1;
-                nxt.sum -= 1;
-                uint64_t ns = supp_mask;
-                if (nxt.key[idx_i] == 0) ns &= ~(1ULL << idx_i);
-                if (ht.lookup_or_insert(nxt.key.data(), nxt.sum, ns, step_v, p).first) {
-                    heap.push(nxt);
-                }
+                tmp_key[idx_i] -= 1;
+                uint64_t ns = (tmp_key[idx_i] == 0) ? (supp_mask & ~(1ULL << idx_i)) : supp_mask;
+                auto res = ht.lookup_or_insert(tmp_key.data(), cur_sum - 1, ns, step_v, p);
+                if (res.first) heap.push(res.second);
+                tmp_key[idx_i] += 1;
             }
         } else {
             int64_t i_max = flat_indices[c_offset + clen - 1];
@@ -522,18 +652,145 @@ std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_pe
                 int64_t idx_i = flat_indices[c_offset + k];
                 int64_t step_v = mulmod_61(coeff, flat_coeffs[c_offset + k], p);
                 if (step_v == 0) continue;
-                HeapItem nxt = cur;
-                nxt.key[idx_i] -= 1;
-                nxt.key[i_max] += 1;
-                uint64_t ns = supp_mask | (1ULL << i_max);
-                if (nxt.key[idx_i] == 0) ns &= ~(1ULL << idx_i);
-                if (ht.lookup_or_insert(nxt.key.data(), nxt.sum, ns, step_v, p).first) {
-                    heap.push(nxt);
-                }
+                tmp_key[idx_i] -= 1;
+                tmp_key[i_max] += 1;
+                uint64_t ns = (supp_mask | (1ULL << i_max));
+                if (tmp_key[idx_i] == 0) ns &= ~(1ULL << idx_i);
+                auto res = ht.lookup_or_insert(tmp_key.data(), cur_sum, ns, step_v, p);
+                if (res.first) heap.push(res.second);
+                tmp_key[idx_i] += 1;
+                tmp_key[i_max] -= 1;
             }
         }
     }
-    return {leaf_keys, leaf_vals};
+    return {leaf_flat, leaf_vals};
+}
+
+std::pair<std::vector<std::vector<uint8_t>>, std::vector<int64_t>> pass1_heap_peel_wide_modp_cpp(
+    const std::vector<uint8_t>& init_arr,
+    int64_t n_circ,
+    const std::vector<uint64_t>& sub_masks,
+    const std::vector<uint64_t>& bc_masks,
+    const std::vector<uint8_t>& is_affine,
+    const std::vector<int64_t>& circ_lens,
+    const std::vector<int64_t>& flat_indices,
+    const std::vector<int64_t>& flat_coeffs,
+    int64_t max_clen,
+    int64_t p
+) {
+    auto [flat, vals] = pass1_heap_peel_wide_flat_cpp(
+        init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens,
+        flat_indices, flat_coeffs, max_clen, p
+    );
+    size_t M = init_arr.size();
+    std::vector<std::vector<uint8_t>> keys;
+    keys.reserve(vals.size());
+    for (size_t i = 0; i < vals.size(); ++i) {
+        keys.emplace_back(flat.begin() + i * M, flat.begin() + (i + 1) * M);
+    }
+    return {keys, vals};
+}
+
+std::tuple<bool, std::vector<uint8_t>, std::vector<int64_t>, std::vector<int64_t>>
+pass1_heap_peel_wide_2prime_wang_cpp(
+    const std::vector<uint8_t>& init_arr,
+    int64_t n_circ,
+    const std::vector<uint64_t>& sub_masks,
+    const std::vector<uint64_t>& bc_masks,
+    const std::vector<uint8_t>& is_affine,
+    const std::vector<int64_t>& circ_lens,
+    const std::vector<int64_t>& flat_indices,
+    const std::vector<int64_t>& flat_coeffs_0,
+    const std::vector<int64_t>& flat_coeffs_1,
+    int64_t max_clen,
+    int64_t p0,
+    int64_t p1
+) {
+    size_t M = init_arr.size();
+    std::pair<std::vector<uint8_t>, std::vector<int64_t>> r0, r1;
+    #pragma omp parallel for schedule(static)
+    for (int64_t pi = 0; pi < 2; ++pi) {
+        if (pi == 0) {
+            r0 = pass1_heap_peel_wide_flat_cpp(
+                init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens,
+                flat_indices, flat_coeffs_0, max_clen, p0
+            );
+        } else {
+            r1 = pass1_heap_peel_wide_flat_cpp(
+                init_arr, n_circ, sub_masks, bc_masks, is_affine, circ_lens,
+                flat_indices, flat_coeffs_1, max_clen, p1
+            );
+        }
+    }
+
+    auto cmp_desc = [&](const uint8_t* a, const uint8_t* b) -> int {
+        uint16_t sa = 0, sb = 0;
+        for (size_t idx = 0; idx < M; ++idx) { sa += a[idx]; sb += b[idx]; }
+        if (sa != sb) return (sa > sb) ? 1 : -1;
+        int c = std::memcmp(a, b, M);
+        if (c != 0) return (c > 0) ? 1 : -1;
+        return 0;
+    };
+
+    size_t n0 = r0.second.size(), n1 = r1.second.size();
+    std::vector<uint8_t> m_flat;
+    std::vector<int64_t> m_v0, m_v1;
+    m_flat.reserve(std::max(n0, n1) * M);
+    m_v0.reserve(std::max(n0, n1));
+    m_v1.reserve(std::max(n0, n1));
+    size_t i = 0, j = 0;
+    while (i < n0 || j < n1) {
+        int dir = 0;
+        if (j >= n1) dir = 1;
+        else if (i >= n0) dir = -1;
+        else dir = cmp_desc(&r0.first[i * M], &r1.first[j * M]);
+
+        if (dir > 0) {
+            const uint8_t* kp = &r0.first[i * M];
+            m_flat.insert(m_flat.end(), kp, kp + M);
+            m_v0.push_back(r0.second[i]); m_v1.push_back(0);
+            i++;
+        } else if (dir < 0) {
+            const uint8_t* kp = &r1.first[j * M];
+            m_flat.insert(m_flat.end(), kp, kp + M);
+            m_v0.push_back(0); m_v1.push_back(r1.second[j]);
+            j++;
+        } else {
+            const uint8_t* kp = &r0.first[i * M];
+            m_flat.insert(m_flat.end(), kp, kp + M);
+            m_v0.push_back(r0.second[i]); m_v1.push_back(r1.second[j]);
+            i++; j++;
+        }
+    }
+
+    int64_t n_tot = static_cast<int64_t>(m_v0.size());
+    std::vector<int64_t> nums(n_tot, 0), dens(n_tot, 1);
+    std::atomic<bool> all_ok{true};
+    #pragma omp parallel for schedule(static) if (n_tot > 256)
+    for (int64_t k = 0; k < n_tot; ++k) {
+        if (!all_ok.load(std::memory_order_relaxed)) continue;
+        int64_t num_v = 0, den_v = 1;
+        if (!wang_1prime_verify(m_v0[k], p0, m_v1[k], p1, num_v, den_v)) {
+            all_ok.store(false, std::memory_order_relaxed);
+        } else {
+            nums[k] = num_v;
+            dens[k] = den_v;
+        }
+    }
+    if (!all_ok.load()) return {false, {}, {}, {}};
+
+    std::vector<uint8_t> out_flat;
+    std::vector<int64_t> out_n, out_d;
+    out_flat.reserve(n_tot * M); out_n.reserve(n_tot); out_d.reserve(n_tot);
+    for (int64_t k = 0; k < n_tot; ++k) {
+        if (nums[k] != 0) {
+            const uint8_t* kp = &m_flat[static_cast<size_t>(k) * M];
+            out_flat.insert(out_flat.end(), kp, kp + M);
+            out_n.push_back(nums[k]);
+            out_d.push_back(dens[k]);
+        }
+    }
+    return {true, std::move(out_flat), std::move(out_n), std::move(out_d)};
 }
 
 std::pair<std::vector<int64_t>, std::vector<int64_t>> peel_1d_linear_modp_cpp(
@@ -1196,7 +1453,9 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_cols"), py::arg("row_cols"), py::arg("row_vals"), py::arg("rhs"),
           py::arg("p"), py::arg("max_markowitz_score") = 4);
     m.def("pass1_heap_peel_modp", &pass1_heap_peel_modp_cpp, "C++20 DAG topological max-heap Pass 1");
+    m.def("pass1_heap_peel_2prime_wang", &pass1_heap_peel_2prime_wang_cpp, "C++20 OpenMP 2-prime Pass 1 + Wang rational reconstruction");
     m.def("pass1_heap_peel_wide_modp", &pass1_heap_peel_wide_modp_cpp, "C++20 wide-key (M<=64) DAG Pass 1");
+    m.def("pass1_heap_peel_wide_2prime_wang", &pass1_heap_peel_wide_2prime_wang_cpp, "C++20 OpenMP wide-key 2-prime Pass 1 + Wang reconstruction");
     m.def("pass1_heap_peel_multi_prime", &pass1_heap_peel_multi_prime_cpp, "OpenMP multi-prime Pass 1 peeling");
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");
     m.def("f2_bitpacked_solve", &f2_bitpacked_solve_cpp, "C++20 64-bit word-packed F_2 Gaussian elimination");

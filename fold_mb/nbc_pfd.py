@@ -550,8 +550,8 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
   else:
     init_arr = np.array(init_m, dtype=np.uint8)
 
-  def _run_pass1_prime(p_mod):
-    step_coeffs = np.zeros((max(1, n_circ), max_clen), dtype=np.int64)
+  def _build_step_coeffs(p_mod):
+    sc = np.zeros((max(1, n_circ), max_clen), dtype=np.int64)
     for ci, (_, _, sub, lam, dc) in enumerate(circ_list):
       if dc != 0:
         dc_q = sp.Rational(dc)
@@ -559,14 +559,77 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
           raise ZeroDivisionError("Bad prime in Pass 1")
         inv_dc = (int(dc_q.q) * pow(int(dc_q.p) % p_mod, p_mod - 2, p_mod)) % p_mod
         for k, l_i in enumerate(lam):
-          step_coeffs[ci, k] = (int(l_i) * inv_dc) % p_mod
+          sc[ci, k] = (int(l_i) * inv_dc) % p_mod
       else:
         l_max = int(lam[-1])
         if l_max % p_mod == 0:
           raise ZeroDivisionError("Bad prime in Pass 1")
         inv_lm = pow(l_max % p_mod, p_mod - 2, p_mod)
         for k in range(len(sub) - 1):
-          step_coeffs[ci, k] = ((-int(lam[k])) * inv_lm) % p_mod
+          sc[ci, k] = ((-int(lam[k])) * inv_lm) % p_mod
+    return sc
+
+  # Fast OpenMP C++20 2-prime + Wang rational reconstruction path (zero Python CRT/Wang overhead)
+  if HAS_CPP_CORE:
+    good_primes = []
+    good_coeffs = []
+    for p_c in PRIMES_61:
+      try:
+        good_coeffs.append(_build_step_coeffs(p_c))
+        good_primes.append(p_c)
+        if len(good_primes) == 2:
+          break
+      except ZeroDivisionError:
+        continue
+    if len(good_primes) == 2:
+      p0_c, p1_c = good_primes[0], good_primes[1]
+      sc0_l = good_coeffs[0].reshape(-1).tolist()
+      sc1_l = good_coeffs[1].reshape(-1).tolist()
+      sub_l = sub_masks.tolist()
+      bc_l = bc_masks.tolist()
+      aff_l = is_affine.tolist()
+      clen_l = circ_lens.tolist()
+      idx_l = circ_indices.reshape(-1).tolist()
+      if not use_wide and hasattr(_core, "pass1_heap_peel_2prime_wang"):
+        ok_w, l_keys, l_nums, l_dens = _core.pass1_heap_peel_2prime_wang(
+            int(init_key), int(M), int(bits_per_entry), int(n_circ),
+            sub_l, bc_l, aff_l, clen_l, idx_l, sc0_l, sc1_l, int(max_clen), int(p0_c), int(p1_c),
+        )
+        if ok_w:
+          emask = (1 << bits_per_entry) - 1
+          shifts_rev = [bits_per_entry * (M - 1 - i) for i in range(M)]
+          out_m = {}
+          if return_int_fracs:
+            for k_u, np_v, nq_v in zip(l_keys, l_nums, l_dens):
+              m_tup = tuple((k_u >> sh) & emask for sh in shifts_rev)
+              out_m[m_tup] = (np_v, nq_v)
+          else:
+            rat_fn = sp.Rational
+            for k_u, np_v, nq_v in zip(l_keys, l_nums, l_dens):
+              m_tup = tuple((k_u >> sh) & emask for sh in shifts_rev)
+              out_m[m_tup] = rat_fn(np_v, nq_v)
+          return out_m
+      elif use_wide and hasattr(_core, "pass1_heap_peel_wide_2prime_wang"):
+        ok_w, flat_keys, l_nums, l_dens = _core.pass1_heap_peel_wide_2prime_wang(
+            init_arr.tolist(), int(n_circ),
+            sub_l, bc_l, aff_l, clen_l, idx_l, sc0_l, sc1_l, int(max_clen), int(p0_c), int(p1_c),
+        )
+        if ok_w:
+          out_m = {}
+          n_out = len(l_nums)
+          if return_int_fracs:
+            for idx in range(n_out):
+              off = idx * M
+              out_m[tuple(flat_keys[off : off + M])] = (l_nums[idx], l_dens[idx])
+          else:
+            rat_fn = sp.Rational
+            for idx in range(n_out):
+              off = idx * M
+              out_m[tuple(flat_keys[off : off + M])] = rat_fn(l_nums[idx], l_dens[idx])
+          return out_m
+
+  def _run_pass1_prime(p_mod):
+    step_coeffs = _build_step_coeffs(p_mod)
     if not use_wide:
       if HAS_CPP_CORE:
         lk, lv = _core.pass1_heap_peel_modp(
@@ -803,7 +866,17 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
 
   # --- PASS 2: One cached affine chart substitution per distinct NBC simplex I ---
   t_p2_start = time.perf_counter()
-  if backend == "sympy":
+  if not (num_poly.free_symbols & set(vars_z)):
+    is_one = (num_poly == 1)
+    out = {}
+    labels_t = arr.labels
+    for m, coeff in nbc_m.items():
+      if coeff == 0:
+        continue
+      supp = [i for i, pw in enumerate(m) if pw > 0]
+      key = (tuple(labels_t[i] for i in supp), tuple(m[i] for i in supp)) if supp else ((), ())
+      out[key] = coeff if is_one else sp.cancel(coeff * num_poly)
+  elif backend == "sympy":
     out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
   elif backend == "modp":
     from .finite_field import pass2_modp

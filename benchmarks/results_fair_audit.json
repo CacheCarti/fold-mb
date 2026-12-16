@@ -1,14 +1,16 @@
 {
   "entry_14_075_11d_4v": {
-    "fold_mb_sec": 0.1359,
+    "fold_mb_sec": 0.0451,
+    "fold_mb_raw_sec": 0.04,
     "terms": 6559,
     "singular_slimgb_sec": 0.033,
     "singular_pfd_lib_sec": ">60s (timeout)"
   },
   "entry_14_075_full_15d_5v": {
-    "fold_mb_sec": 0.9738,
-    "fold_mb_pass1_sec": 0.6228,
-    "fold_mb_pass2_sec": 0.3299,
+    "fold_mb_sec": 0.2503,
+    "fold_mb_pass1_sec": 0.1323,
+    "fold_mb_pass2_sec": 0.0958,
+    "fold_mb_raw_sec": 0.1835,
     "terms": 32795,
     "singular_slimgb_reduce_sec": 1.103
   },
