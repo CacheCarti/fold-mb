@@ -1,0 +1,30 @@
+{
+  "pak_symmetry_double_box": {
+    "time_sec": 0.2471,
+    "total_sectors": 127,
+    "scaleless_zero_sectors": 84,
+    "nonzero_sectors": 43,
+    "unique_orbits": 18
+  },
+  "sparse_markowitz_300": {
+    "time_sec": 0.0063,
+    "dim": 300,
+    "nnz": 760
+  },
+  "cuyt_lee_rational_pfd": {
+    "time_sec": 0.8093,
+    "primes_used": 2,
+    "deg_num": 3,
+    "deg_den": 4,
+    "nbc_terms": 9
+  },
+  "multicut_gluing_sunrise": {
+    "time_sec": 1.529,
+    "n_masters": 7
+  },
+  "end_to_end_topology_reduction": {
+    "time_sec": 0.283,
+    "unique_sectors": 4,
+    "n_masters": 7
+  }
+}
