@@ -90,7 +90,10 @@ from .fold_det import (
     mimo_transfer_pfd,
 )
 from .fold_toric import (
+    barvinok_decompose_cone,
+    barvinok_hilbert_series,
     dual_cone_lattice_hilbert,
+    general_markov_basis,
     markov_basis_contingency,
     mass_action_toric_invariants,
     toric_binomial_reduce,
@@ -109,6 +112,7 @@ from .fold_bool import (
     gate_not,
     gate_or,
     gate_xor,
+    parse_aiger,
     verify_arithmetic_circuit_dag,
 )
 from .linearizing_lift import (
@@ -236,6 +240,9 @@ __all__ = [
     "mass_action_toric_invariants",
     "dual_cone_lattice_hilbert",
     "markov_basis_contingency",
+    "barvinok_decompose_cone",
+    "barvinok_hilbert_series",
+    "general_markov_basis",
     "bool_const",
     "bool_var",
     "bool_add",
@@ -248,6 +255,7 @@ __all__ = [
     "bool_nullstellensatz_prove",
     "verify_arithmetic_circuit_dag",
     "build_multiplier_netlist",
+    "parse_aiger",
     "quadratic_galois_nbc_pfd",
     "quadratic_splitprime_galois_pfd",
     "kallen_landau_lift_pfd",

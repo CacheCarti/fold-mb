@@ -251,6 +251,43 @@ def verify_arithmetic_circuit_dag(
   import time
   t0 = time.perf_counter()
 
+  if exact_integer and gates:
+    try:
+      from ._accel import HAS_CPP_CORE, _core
+      from .finite_field import PRIMES_61
+      if HAS_CPP_CORE and hasattr(_core, "verify_arithmetic_circuit_dag"):
+        op_code = {"BUF": 0, "NOT": 1, "AND": 2, "NAND": 3, "XOR": 4, "XNOR": 5, "OR": 6, "NOR": 7}
+        ops_arr, out_arr, in0_arr, in1_arr = [], [], [], []
+        max_v = max([0] + list(a_bits) + list(b_bits) + list(z_bits))
+        for op, out_v, ins in gates:
+          oc = op_code[op.upper()]
+          ops_arr.append(oc)
+          out_arr.append(int(out_v))
+          i0 = int(ins[0])
+          i1 = int(ins[1]) if len(ins) > 1 else i0
+          in0_arr.append(i0)
+          in1_arr.append(i1)
+          if out_v > max_v: max_v = out_v
+          if i0 > max_v: max_v = i0
+          if i1 > max_v: max_v = i1
+        n_primes = max(2, (len(z_bits) + 65) // 60)
+        use_primes = list(PRIMES_61[:n_primes])
+        proven, rem_nz, max_act = _core.verify_arithmetic_circuit_dag(
+            max_v, ops_arr, out_arr, in0_arr, in1_arr,
+            list(a_bits), list(b_bits), list(z_bits), use_primes,
+        )
+        return {
+            "proven": bool(proven),
+            "n_gates": len(gates),
+            "n_bits": len(a_bits),
+            "max_intermediate_terms": int(max_act),
+            "residual_terms": int(rem_nz),
+            "t_total": time.perf_counter() - t0,
+            "backend": "cpp_core_dag_gate_cone_peel",
+        }
+    except Exception:
+      pass
+
   from collections import defaultdict
 
   spec: Dict[int, int] = {}
@@ -398,4 +435,50 @@ def build_multiplier_netlist(
       z_bits.append(cur[0])
 
   return gates, a_bits, b_bits, z_bits
+
+
+
+def parse_aiger(aag_text: str) -> Tuple[List[Tuple[str, int, Tuple[int, ...]]], List[int], List[int]]:
+  """Parse an ASCII AIGER (.aag) combinational gate netlist into FOLD gate tuples.
+
+  Returns:
+      (gates, input_vars, output_vars)
+  """
+  lines = [ln.strip() for ln in aag_text.splitlines() if ln.strip() and not ln.strip().startswith("c")]
+  if not lines or not lines[0].startswith("aag "):
+    raise ValueError("Expected ASCII AIGER header 'aag M I L O A'.")
+  _, m_s, i_s, l_s, o_s, a_s = lines[0].split()[:6]
+  n_in, n_lat, n_out, n_and = int(i_s), int(l_s), int(o_s), int(a_s)
+  if n_lat != 0:
+    raise ValueError("Combinational circuit verifier requires L = 0 latches.")
+
+  idx = 1
+  input_vars = [int(lines[idx + k]) // 2 for k in range(n_in)]
+  idx += n_in
+
+  raw_outs = [int(lines[idx + k]) for k in range(n_out)]
+  idx += n_out
+
+  gates: List[Tuple[str, int, Tuple[int, ...]]] = []
+  max_id = int(m_s) + 1
+
+  def _lit_to_var(lit: int) -> int:
+    nonlocal max_id
+    v = lit // 2
+    if (lit & 1) == 0:
+      return v
+    inv_v = max_id
+    max_id += 1
+    gates.append(("NOT", inv_v, (v,)))
+    return inv_v
+
+  for k in range(n_and):
+    lhs_s, r0_s, r1_s = lines[idx + k].split()[:3]
+    lhs = int(lhs_s) // 2
+    v0 = _lit_to_var(int(r0_s))
+    v1 = _lit_to_var(int(r1_s))
+    gates.append(("AND", lhs, (v0, v1)))
+
+  output_vars = [_lit_to_var(lit) for lit in raw_outs]
+  return gates, input_vars, output_vars
 

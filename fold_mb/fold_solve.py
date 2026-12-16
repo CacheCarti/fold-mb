@@ -113,39 +113,106 @@ def _eval_poly_on_mats_modp(
   return acc
 
 
+def _bkk_minkowski_hull(
+    poly_terms_q: List[Tuple[int, List[Tuple[Tuple[int, ...], sp.Rational]]]],
+    n_vars: int,
+    deg: int,
+):
+  """Compute BKK Minkowski-sum halfspace constraints A x <= b for sparse shift pruning."""
+  try:
+    from scipy.spatial import ConvexHull
+    import numpy as np
+
+    if len(poly_terms_q) < 2 or n_vars < 2:
+      return None
+    # Minkowski sum of Newton polytopes Newt(f_i) scaled to degree `deg`
+    pts_sum = [(0,) * n_vars]
+    tot_fdeg = sum(fd for fd, _ in poly_terms_q)
+    if tot_fdeg == 0:
+      return None
+    for _, terms_q in poly_terms_q:
+      supp = [m for m, c in terms_q if c != 0]
+      if len(supp) > 12:
+        return None
+      nxt = set()
+      for p0 in pts_sum:
+        for s0 in supp:
+          nxt.add(tuple(p0[j] + s0[j] for j in range(n_vars)))
+      pts_sum = list(nxt)
+      if len(pts_sum) > 400:
+        return None
+
+    scale = max(1.0, float(deg) / float(tot_fdeg))
+    arr = np.array([[c * scale for c in pt] for pt in pts_sum], dtype=np.float64)
+    hull = ConvexHull(arr)
+    return hull.equations  # a @ x + b <= 1e-9
+  except Exception:
+    return None
+
+
 def _macaulay_rref_modp(
     poly_terms_q: List[Tuple[int, List[Tuple[Tuple[int, ...], sp.Rational]]]],
     n_vars: int,
     deg: int,
     p: int,
+    hull_eqs=None,
 ) -> Tuple[List[Tuple[int, ...]], Dict[Tuple[int, ...], int], List[int], List[int], Dict[int, List[int]]]:
-  """Build Macaulay matrix M_deg mod p and compute canonical RREF."""
-  monoms = _all_monomials_grlex_desc(n_vars, deg)
-  col_of = {m: idx for idx, m in enumerate(monoms)}
-  n_cols = len(monoms)
+  """Build sparse/BKK-pruned Macaulay matrix M_deg mod p and compute canonical RREF."""
+  raw_rows: List[List[Tuple[Tuple[int, ...], int]]] = []
+  used_monoms = {(0,) * n_vars}
 
-  rows_mod: List[List[int]] = []
   for f_deg, f_terms in poly_terms_q:
     if f_deg > deg:
       continue
     f_mod = [
         (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
         for exp_t, q in f_terms
+        if q != 0
     ]
     max_shift = deg - f_deg
     for shift_deg in range(max_shift, -1, -1):
       for sh in _monomial_exps_deg(n_vars, shift_deg):
-        row = [0] * n_cols
+        if hull_eqs is not None:
+          # Keep shift only if shifted support lies inside scaled BKK hull
+          ok_sh = True
+          for exp_t, _ in f_mod:
+            tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
+            # Check a . tot + b <= 1e-6
+            for eq in hull_eqs:
+              if sum(eq[j] * tot[j] for j in range(n_vars)) + eq[n_vars] > 1e-6:
+                ok_sh = False
+                break
+            if not ok_sh:
+              break
+          if not ok_sh:
+            continue
+
+        row_map: Dict[Tuple[int, ...], int] = {}
         for exp_t, c_mod in f_mod:
           if c_mod == 0:
             continue
           tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
-          row[col_of[tot]] = (row[col_of[tot]] + c_mod) % p
-        if any(row):
-          rows_mod.append(row)
+          row_map[tot] = (row_map.get(tot, 0) + c_mod) % p
+        nz = [(m, v) for m, v in row_map.items() if v != 0]
+        if nz:
+          raw_rows.append(nz)
+          for m, _ in nz:
+            used_monoms.add(m)
 
-  if not rows_mod:
+  # Keep columns ordered by grlex descending over reachable monomials only
+  monoms = sorted(used_monoms, key=lambda m: (sum(m), m), reverse=True)
+  col_of = {m: idx for idx, m in enumerate(monoms)}
+  n_cols = len(monoms)
+
+  if not raw_rows:
     return monoms, col_of, [], list(range(n_cols)), {}
+
+  rows_mod: List[List[int]] = []
+  for nz in raw_rows:
+    row = [0] * n_cols
+    for m, v in nz:
+      row[col_of[m]] = v
+    rows_mod.append(row)
 
   if HAS_FLINT_MODP:
     mat = nmod_mat(len(rows_mod), n_cols, [x for r in rows_mod for x in r], p)
@@ -246,18 +313,86 @@ def build_macaulay_action_matrices(
     vars_x: Sequence[sp.Symbol],
     max_deg: Optional[int] = None,
     min_deg: Optional[int] = None,
+    sparse_bkk: bool = True,
+    linear_elim: bool = True,
 ) -> Dict[str, object]:
-  """Gröbner-free Macaulay Action-Matrix builder over Q via multi-prime F_p RREF + CRT/Wang."""
-  vars_t = tuple(vars_x)
-  n_vars = len(vars_t)
-  poly_objs = [sp.Poly(sp.expand(f), *vars_t) for f in polys if sp.expand(f) != 0]
-  if not poly_objs:
+  """Gröbner-free Macaulay Action-Matrix builder over Q via multi-prime F_p RREF + CRT/Wang.
+
+  Applies FOLD Axiom II linear pre-elimination (eliminating degree-1 equations directly)
+  and sparse BKK Minkowski-hull shift pruning when `sparse_bkk=True`.
+  """
+  vars_orig = tuple(vars_x)
+  cur_polys = [sp.expand(f) for f in polys if sp.expand(f) != 0]
+  if not cur_polys:
     raise ValueError("All input polynomials are identically zero.")
+
+  elim_subs: List[Tuple[sp.Symbol, sp.Expr]] = []
+  rem_vars = list(vars_orig)
+  if linear_elim and len(rem_vars) > 1:
+    changed = True
+    while changed and len(rem_vars) >= 1:
+      changed = False
+      for idx_p, fp in enumerate(cur_polys):
+        if fp == 0:
+          continue
+        p_obj = sp.Poly(fp, *rem_vars)
+        if p_obj.total_degree() == 0:
+          return {
+              "basis": [],
+              "action_matrices": {v: sp.zeros(0, 0) for v in vars_orig},
+              "macaulay_deg": 0,
+              "d_cut": 0,
+              "n_roots": 0,
+              "primes_used": 1,
+          }
+        if p_obj.total_degree() == 1:
+          # Pick first variable with nonzero coeff
+          for v_cand in rem_vars:
+            c_v = sp.Rational(fp.coeff(v_cand))
+            if c_v != 0:
+              expr_v = sp.expand(-(fp - c_v * v_cand) / c_v)
+              elim_subs.append((v_cand, expr_v))
+              rem_vars.remove(v_cand)
+              cur_polys = [sp.expand(f.subs(v_cand, expr_v)) for j, f in enumerate(cur_polys) if j != idx_p]
+              cur_polys = [f for f in cur_polys if f != 0]
+              changed = True
+              break
+          if changed:
+            break
+
+  if not rem_vars and not cur_polys:
+    # Purely linear unique 1-root system!
+    pt_vals: Dict[sp.Symbol, sp.Rational] = {}
+    for v_e, expr_e in reversed(elim_subs):
+      pt_vals[v_e] = sp.Rational(expr_e.subs(pt_vals))
+    return {
+        "basis": [(0,) * len(vars_orig)],
+        "action_matrices": {v: sp.Matrix([[pt_vals[v]]]) for v in vars_orig},
+        "macaulay_deg": 1,
+        "d_cut": 0,
+        "n_roots": 1,
+        "primes_used": 1,
+    }
+
+  vars_t = tuple(rem_vars)
+  n_vars = len(vars_t)
+  poly_objs = [sp.Poly(sp.expand(f), *vars_t) for f in cur_polys if sp.expand(f) != 0]
+  if not poly_objs:
+    raise ValueError("Residual polynomial system is degenerate (positive-dimensional).")
 
   poly_terms_q: List[Tuple[int, List[Tuple[Tuple[int, ...], sp.Rational]]]] = []
   for p_obj in poly_objs:
     terms_q = [(tuple(m), sp.Rational(c)) for m, c in p_obj.terms()]
     f_deg = max(sum(m) for m, _ in terms_q)
+    if f_deg == 0:
+      return {
+          "basis": [],
+          "action_matrices": {v: sp.zeros(0, 0) for v in vars_orig},
+          "macaulay_deg": 0,
+          "d_cut": 0,
+          "n_roots": 0,
+          "primes_used": 1,
+      }
     poly_terms_q.append((f_deg, terms_q))
 
   d_max_in = max(fd for fd, _ in poly_terms_q)
@@ -271,31 +406,43 @@ def build_macaulay_action_matrices(
   found_monoms = None
   found_pivs0 = None
   found_mats0 = None
+  found_hull = None
 
   for deg in range(d_start, d_limit + 1):
-    monoms, col_of, piv_cols, free_cols, piv_row_map = _macaulay_rref_modp(
-        poly_terms_q, n_vars, deg, p0
-    )
-    const_col = col_of[(0,) * n_vars]
-    if const_col not in free_cols:
-      return {
-          "basis": [],
-          "action_matrices": {v: sp.zeros(0, 0) for v in vars_t},
-          "macaulay_deg": deg,
-          "d_cut": 0,
-          "n_roots": 0,
-          "primes_used": 1,
-      }
-    for d_cut in range(0, deg):
-      ext = _extract_action_matrices_modp(
-          monoms, col_of, free_cols, piv_row_map, n_vars, d_cut, p0, poly_terms_q
+    trial_hulls = []
+    if sparse_bkk:
+      h_eqs = _bkk_minkowski_hull(poly_terms_q, n_vars, deg)
+      if h_eqs is not None:
+        trial_hulls.append(h_eqs)
+    trial_hulls.append(None)
+
+    for h_eq in trial_hulls:
+      monoms, col_of, piv_cols, free_cols, piv_row_map = _macaulay_rref_modp(
+          poly_terms_q, n_vars, deg, p0, hull_eqs=h_eq
       )
-      if ext is not None:
-        found_deg = deg
-        found_dcut = d_cut
-        found_bcols, found_mats0 = ext
-        found_monoms = monoms
-        found_pivs0 = piv_cols
+      const_col = col_of[(0,) * n_vars]
+      if const_col not in free_cols:
+        return {
+            "basis": [],
+            "action_matrices": {v: sp.zeros(0, 0) for v in vars_orig},
+            "macaulay_deg": deg,
+            "d_cut": 0,
+            "n_roots": 0,
+            "primes_used": 1,
+        }
+      for d_cut in range(0, deg):
+        ext = _extract_action_matrices_modp(
+            monoms, col_of, free_cols, piv_row_map, n_vars, d_cut, p0, poly_terms_q
+        )
+        if ext is not None:
+          found_deg = deg
+          found_dcut = d_cut
+          found_bcols, found_mats0 = ext
+          found_monoms = monoms
+          found_pivs0 = piv_cols
+          found_hull = h_eq
+          break
+      if found_deg is not None:
         break
     if found_deg is not None:
       break
@@ -306,14 +453,21 @@ def build_macaulay_action_matrices(
     )
 
   b_size = len(found_bcols)
-  basis_exps = [found_monoms[c] for c in found_bcols]
+  basis_exps_red = [found_monoms[c] for c in found_bcols]
+  orig_pos = {v: i for i, v in enumerate(vars_orig)}
+  basis_exps_full = []
+  for exp_r in basis_exps_red:
+    full_e = [0] * len(vars_orig)
+    for k, vr in enumerate(vars_t):
+      full_e[orig_pos[vr]] = exp_r[k]
+    basis_exps_full.append(tuple(full_e))
 
   crt_mats = [[list(row) for row in mat] for mat in found_mats0]
   crt_mod = p0
   p_idx = 1
 
   def _mats_at_prime(p: int):
-    ms, co, pv, fr, prm = _macaulay_rref_modp(poly_terms_q, n_vars, found_deg, p)
+    ms, co, pv, fr, prm = _macaulay_rref_modp(poly_terms_q, n_vars, found_deg, p, hull_eqs=found_hull)
     if pv != found_pivs0:
       return None
     ext = _extract_action_matrices_modp(ms, co, fr, prm, n_vars, found_dcut, p, poly_terms_q)
@@ -349,13 +503,31 @@ def build_macaulay_action_matrices(
         break
       lifted.append(mat_q)
     if all_ok:
+      act_map = {vars_t[k]: lifted[k] for k in range(n_vars)}
+      eye_q = sp.eye(b_size)
+      for v_e, expr_e in reversed(elim_subs):
+        p_e = sp.Poly(expr_e, *act_map.keys()) if act_map else None
+        m_e = sp.zeros(b_size, b_size)
+        if p_e is not None:
+          for m_t, c_t in p_e.terms():
+            cq = sp.Rational(c_t)
+            if sum(m_t) == 0:
+              m_e += cq * eye_q
+            else:
+              for kv_idx, pw in enumerate(m_t):
+                if pw == 1:
+                  m_e += cq * act_map[list(act_map.keys())[kv_idx]]
+        else:
+          m_e = sp.Rational(expr_e) * eye_q
+        act_map[v_e] = m_e
       return {
-          "basis": basis_exps,
-          "action_matrices": {vars_t[k]: lifted[k] for k in range(n_vars)},
+          "basis": basis_exps_full,
+          "action_matrices": {v: act_map[v] for v in vars_orig},
           "macaulay_deg": found_deg,
           "d_cut": found_dcut,
           "n_roots": b_size,
           "primes_used": p_idx + 1,
+          "bkk_pruned": found_hull is not None,
       }
     if p_idx >= len(PRIMES_61):
       raise RuntimeError("Exhausted 61-bit primes lifting Macaulay action matrices.")
@@ -383,6 +555,8 @@ def fold_solve_0d(
     real_only: bool = False,
     tol: float = 1e-7,
     seed: int = 1234,
+    sparse_bkk: bool = True,
+    linear_elim: bool = True,
 ) -> Dict[str, object]:
   """Solve a 0-dimensional polynomial system f_1=...=f_m=0 without Gröbner bases.
 
@@ -392,7 +566,9 @@ def fold_solve_0d(
   t0 = time.perf_counter()
   vars_t = tuple(vars_x)
   n_vars = len(vars_t)
-  res = build_macaulay_action_matrices(polys, vars_t, max_deg=max_deg, min_deg=min_deg)
+  res = build_macaulay_action_matrices(
+      polys, vars_t, max_deg=max_deg, min_deg=min_deg, sparse_bkk=sparse_bkk, linear_elim=linear_elim
+  )
   n_roots = res["n_roots"]
   if n_roots == 0:
     return {

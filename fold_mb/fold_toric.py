@@ -233,3 +233,215 @@ def markov_basis_contingency(
       "nullity": lat["nullity"],
   }
 
+
+
+def _halfopen_cone_cosets(
+    rays: Sequence[Tuple[int, ...]],
+    open_flags: Sequence[int],
+) -> Tuple[List[Tuple[int, ...]], int]:
+  """Compute fundamental parallelepiped cosets for a half-open simplicial cone."""
+  from .toric_tropical import simplicial_cone_torsion_cosets
+  d = len(rays)
+  cos_info = simplicial_cone_torsion_cosets(rays)
+  g_det = cos_info["index_g"]
+  cosets = cos_info["cosets"]
+  if not any(open_flags):
+    return cosets, g_det
+
+  fq_v = flint.fmpq_mat([[rays[col][row] for col in range(d)] for row in range(d)])
+  out_cosets: List[Tuple[int, ...]] = []
+  for q in cosets:
+    fq_q = flint.fmpq_mat([[int(x)] for x in q])
+    theta = fq_v.solve(fq_q)
+    q_mut = list(q)
+    for k in range(d):
+      if open_flags[k] and theta[k, 0] == 0:
+        for row in range(d):
+          q_mut[row] += rays[k][row]
+    out_cosets.append(tuple(q_mut))
+  return out_cosets, g_det
+
+
+def barvinok_decompose_cone(
+    rays: Sequence[Sequence[int]],
+    max_leaf_index: int = 1,
+) -> List[Tuple[int, Tuple[Tuple[int, ...], ...], Tuple[int, ...]]]:
+  """Exact Barvinok signed half-open cone decomposition using FLINT LLL + Koeppe's theorem."""
+  rays_t = tuple(tuple(_primitive_int_vec(r)) for r in rays)
+  d = len(rays_t)
+  if d == 0:
+    return []
+
+  fq_v0 = flint.fmpq_mat([[rays_t[col][row] for col in range(d)] for row in range(d)])
+  c_rhs = flint.fmpq_mat([[1]] * d)
+  c_sol = fq_v0.transpose().solve(c_rhs)
+  lcm_c = sp.ilcm(*[int(c_sol[i, 0].q) for i in range(d)])
+  c_vec = [int(c_sol[i, 0].p) * (lcm_c // int(c_sol[i, 0].q)) for i in range(d)]
+
+  rhos = [1000003 + 173 * k + k * k for k in range(d)]
+  p_vec = [sum(rhos[col] * rays_t[col][row] for col in range(d)) for row in range(d)]
+
+  def _facet_open_flags(cone_rays: Tuple[Tuple[int, ...], ...]) -> Tuple[int, ...]:
+    fq_c = flint.fmpq_mat([[cone_rays[col][row] for col in range(d)] for row in range(d)])
+    fq_p = flint.fmpq_mat([[p_vec[row]] for row in range(d)])
+    mu = fq_c.solve(fq_p)
+    for k in range(d):
+      if mu[k, 0] == 0:
+        raise RuntimeError("Barvinok perturbation vector hit a cone wall.")
+    return tuple(0 if mu[k, 0] > 0 else 1 for k in range(d))
+
+  leaves: List[Tuple[int, Tuple[Tuple[int, ...], ...], Tuple[int, ...]]] = []
+  stack: List[Tuple[int, Tuple[Tuple[int, ...], ...]]] = [(1, rays_t)]
+
+  while stack:
+    sgn, cur_rays = stack.pop()
+    fz_v = flint.fmpz_mat([[cur_rays[col][row] for col in range(d)] for row in range(d)])
+    g = abs(int(fz_v.det()))
+    if g <= max_leaf_index:
+      leaves.append((sgn, cur_rays, _facet_open_flags(cur_rays)))
+      continue
+
+    fq_v = flint.fmpq_mat([[cur_rays[col][row] for col in range(d)] for row in range(d)])
+    fq_inv = fq_v.inv()
+    b_rows = [[int(fq_inv[col, row] * g) for col in range(d)] for row in range(d)]
+    lll_mat = flint.fmpz_mat(b_rows).lll()
+
+    best_w = None
+    best_lam = None
+    best_max_num = None
+    for r_i in range(d):
+      m_vec = [int(lll_mat[r_i, c_j]) for c_j in range(d)]
+      if all(x == 0 for x in m_vec):
+        continue
+      mx = max(abs(x) for x in m_vec)
+      if best_max_num is None or mx < best_max_num:
+        w_cand = [sum(cur_rays[col][row] * m_vec[col] for col in range(d)) // g for row in range(d)]
+        dot_c = sum(c_vec[row] * w_cand[row] for row in range(d))
+        if dot_c == 0:
+          continue
+        if dot_c < 0:
+          w_cand = [-x for x in w_cand]
+        best_max_num = mx
+        best_w = tuple(_primitive_int_vec(w_cand))
+        lam_q = fq_v.solve(flint.fmpq_mat([[int(x)] for x in best_w]))
+        best_lam = [lam_q[j, 0] for j in range(d)]
+
+    if best_w is None or max(abs(x) for x in best_lam) >= 1:
+      leaves.append((sgn, cur_rays, _facet_open_flags(cur_rays)))
+      continue
+
+    for j in range(d):
+      lj = best_lam[j]
+      if lj == 0:
+        continue
+      child_sgn = sgn if lj > 0 else -sgn
+      child_rays = cur_rays[:j] + (best_w,) + cur_rays[j + 1 :]
+      stack.append((child_sgn, child_rays))
+
+  return leaves
+
+
+
+def barvinok_hilbert_series(
+    rays: Sequence[Sequence[int]],
+    t_vars: Optional[Sequence[sp.Symbol]] = None,
+    max_leaf_index: int = 1,
+) -> Dict[str, object]:
+  """Compute exact Barvinok Dual-Cone Hilbert series H(t) for high-index rational cones."""
+  d = len(rays)
+  if t_vars is None:
+    t_vars = sp.symbols(f"t1:{d + 1}")
+  leaves = barvinok_decompose_cone(rays, max_leaf_index=max_leaf_index)
+
+  def _monom(vec: Sequence[int]) -> sp.Expr:
+    out = sp.Integer(1)
+    for tv, pw in zip(t_vars, vec):
+      if pw != 0:
+        out *= tv ** pw
+    return out
+
+  total_expr = sp.Integer(0)
+  for sgn, l_rays, o_flags in leaves:
+    cosets, _ = _halfopen_cone_cosets(l_rays, o_flags)
+    num = sum(_monom(q) for q in cosets)
+    den = sp.Integer(1)
+    for r_j in l_rays:
+      den *= (1 - _monom(r_j))
+    total_expr += sgn * (num / den)
+
+  return {
+      "hilbert_series": total_expr,
+      "n_signed_cones": len(leaves),
+      "leaves": leaves,
+      "t_vars": tuple(t_vars),
+  }
+
+
+def general_markov_basis(
+    a_mat: Sequence[Sequence[int]],
+    max_iters: int = 300,
+) -> Dict[str, object]:
+  """Compute a Markov basis of ker_Z(A) strictly in Z^n via FLINT LLL + Project-and-Lift.
+
+  Starts from an LLL-reduced Z-lattice kernel basis and resolves positive-orthant
+  S-vector overlaps purely on integer vectors (zero polynomial Buchberger rings).
+  """
+  lat = toric_lattice_basis(a_mat)
+  basis = [tuple(int(x) for x in b) for b in lat["basis"]]
+  n = len(basis[0]) if basis else (len(a_mat[0]) if a_mat else 0)
+  if not basis:
+    return {"markov_basis": [], "n_moves": 0, "nullity": 0}
+
+  def _pos(v: Tuple[int, ...]) -> Tuple[int, ...]:
+    return tuple(max(0, x) for x in v)
+
+  def _neg(v: Tuple[int, ...]) -> Tuple[int, ...]:
+    return tuple(max(0, -x) for x in v)
+
+  def _canon(v: Tuple[int, ...]) -> Tuple[int, ...]:
+    pv = tuple(_primitive_int_vec(v))
+    return pv
+
+  moves = list(dict.fromkeys(_canon(b) for b in basis if any(b)))
+  # Build candidate positive-orthant S-pair vectors (overlap on positive/negative supports)
+  seen = set(moves)
+  for _it in range(max_iters):
+    added = False
+    cur_list = list(moves)
+    for i in range(len(cur_list)):
+      u = cur_list[i]
+      for j in range(i + 1, len(cur_list)):
+        v = cur_list[j]
+        for sgn_v in (1, -1):
+          vs = v if sgn_v == 1 else tuple(-x for x in v)
+          # Check if u_+ and vs_+ overlap, or u_- and vs_- overlap
+          if any(u[k] > 0 and vs[k] > 0 for k in range(n)):
+            cand = tuple(u[k] - vs[k] for k in range(n))
+            if any(cand):
+              # Reduce cand by current moves using toric_binomial_reduce on cand_+
+              c_pos = _pos(cand)
+              c_neg = _neg(cand)
+              r_pos = toric_binomial_reduce(c_pos, cur_list)
+              r_neg = toric_binomial_reduce(c_neg, cur_list)
+              if r_pos != r_neg:
+                diff = _canon(tuple(r_pos[k] - r_neg[k] for k in range(n)))
+                if any(diff) and diff not in seen:
+                  seen.add(diff)
+                  moves.append(diff)
+                  added = True
+                  if len(moves) >= 256:
+                    break
+        if len(moves) >= 256:
+          break
+      if len(moves) >= 256:
+        break
+    if not added or len(moves) >= 256:
+      break
+
+  return {
+      "markov_basis": moves,
+      "n_moves": len(moves),
+      "lll_basis": basis,
+      "nullity": lat["nullity"],
+  }
+

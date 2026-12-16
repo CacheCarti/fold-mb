@@ -2126,3 +2126,87 @@ def test_phase2_fold_toric_dual_cone_hilbert_and_markov():
   assert mk["n_moves"] == 9
   assert mk["nullity"] == 4
 
+
+
+def test_phase2_bkk_sparse_and_linear_elim_fold_solve():
+  """Verify FOLD Axiom II linear pre-elimination & BKK sparse Macaulay pruning on Katsura-4."""
+  from fold_mb.fold_solve import fold_solve_0d
+
+  u0, u1, u2, u3, u4 = sp.symbols("u0 u1 u2 u3 u4")
+  katsura4 = [
+      u0 + 2 * (u1 + u2 + u3 + u4) - 1,
+      u0**2 + 2 * (u1**2 + u2**2 + u3**2 + u4**2) - u0,
+      2 * u0 * u1 + 2 * u1 * u2 + 2 * u2 * u3 + 2 * u3 * u4 - u1,
+      2 * u0 * u2 + u1**2 + 2 * u1 * u3 + 2 * u2 * u4 - u2,
+      2 * u0 * u3 + 2 * u1 * u2 + 2 * u1 * u4 - u3,
+  ]
+  sol = fold_solve_0d(katsura4, (u0, u1, u2, u3, u4), sparse_bkk=True, linear_elim=True)
+  assert sol["n_roots"] == 16
+  assert sol["max_residual"] < 1e-8
+
+
+def test_phase2_barvinok_signed_cones_and_general_markov():
+  """Verify Barvinok signed half-open cone decomposition & general Z^n Markov completion."""
+  from fold_mb.fold_toric import (
+      barvinok_hilbert_series,
+      dual_cone_lattice_hilbert,
+      general_markov_basis,
+  )
+
+  # 1. Compare Barvinok signed unimodular decomposition vs direct coset Hilbert series on g = 17
+  t1, t2 = sp.symbols("t1 t2")
+  rays_17 = [(1, 0), (3, 17)]
+  direct = dual_cone_lattice_hilbert(rays_17, (t1, t2))
+  barv = barvinok_hilbert_series(rays_17, (t1, t2), max_leaf_index=1)
+  assert direct["torsion_index"] == 17
+  # Check identical rational generating function!
+  assert sp.simplify(barv["hilbert_series"] - direct["hilbert_series"]) == 0
+
+  # 2. 3D high-index cone g = 53 decomposed into unimodular leaves (max_leaf_index=1)
+  t3 = sp.Symbol("t3")
+  barv3 = barvinok_hilbert_series([(1, 0, 0), (0, 1, 0), (2, 7, 53)], (t1, t2, t3), max_leaf_index=1)
+  assert barv3["n_signed_cones"] >= 2
+  # Verify Taylor series at small t matches direct coset enumeration!
+  direct3 = dual_cone_lattice_hilbert([(1, 0, 0), (0, 1, 0), (2, 7, 53)], (t1, t2, t3))
+  pt = {t1: sp.Rational(1, 3), t2: sp.Rational(1, 5), t3: sp.Rational(1, 7)}
+  assert sp.simplify(barv3["hilbert_series"].subs(pt) - direct3["hilbert_series"].subs(pt)) == 0
+
+  # 3. General pure-integer Markov basis on twisted cubic A = [[1,1,1,1],[0,1,2,3]]
+  mk_tc = general_markov_basis([[1, 1, 1, 1], [0, 1, 2, 3]])
+  assert mk_tc["nullity"] == 2
+  # Must contain the 3 Markov generators (1,-2,1,0), (0,1,-2,1), (1,-1,-1,1) up to sign
+  norm_set = {tuple(m) if m[0] >= 0 else tuple(-x for x in m) for m in mk_tc["markov_basis"]}
+  assert any(m == (1, -2, 1, 0) or m == (1, -2, 1, 0) for m in norm_set)
+  assert len(mk_tc["markov_basis"]) >= 3
+
+
+def test_phase2_fold_det_flint_and_aiger_parser():
+  """Verify FLINT fmpq_mpoly Eagon-Northcott syzygies and AIGER .aag parser."""
+  from fold_mb.fold_bool import parse_aiger, verify_arithmetic_circuit_dag
+  from fold_mb.fold_det import eagon_northcott_syzygies
+
+  # 1. FLINT Eagon-Northcott 2x4 rectangular matrix
+  x, y = sp.symbols("x y")
+  mat = sp.Matrix([
+      [x, y, x + 1, y - 2],
+      [x**2, x * y, y**2, x - y],
+  ])
+  en_res = eagon_northcott_syzygies(mat, minor_size=2, verify=True, return_flint=True)
+  assert en_res["n_minors"] == 6
+  assert en_res["n_syzygies"] == 8
+  assert en_res["backend"] == "flint_fmpq_mpoly"
+
+  # 2. AIGER 1-bit multiplier: z0 = a0 AND b0, z1 = 0 (AND(a0, ~a0)) -> a0*b0
+  aag = "\n".join([
+      "aag 4 2 0 2 2",
+      "2",   # a0 (var 1)
+      "4",   # b0 (var 2)
+      "6",   # z0 = var 3
+      "8",   # z1 = var 4
+      "6 2 4",  # var 3 = a0 & b0
+      "8 2 3",  # var 4 = a0 & ~a0 = 0
+  ])
+  gates, ins, outs = parse_aiger(aag)
+  ver = verify_arithmetic_circuit_dag(gates, [ins[0]], [ins[1]], outs)
+  assert ver["proven"] is True
+

@@ -759,6 +759,217 @@ std::pair<bool, std::vector<uint64_t>> f2_bitpacked_solve_cpp(
 }
 
 
+struct MonomArena {
+    std::vector<std::vector<int32_t>> monoms;
+    std::vector<uint64_t> hashes;
+    std::vector<uint64_t> coeffs;
+    std::vector<uint8_t> in_var_lists;
+    std::vector<int32_t> slots;
+    size_t mask;
+    size_t n_unique = 0;
+
+    MonomArena(size_t cap_pow2 = 65536) : slots(cap_pow2, -1), mask(cap_pow2 - 1) {}
+
+    static uint64_t hash_monom(const std::vector<int32_t>& m) {
+        uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(m.size());
+        for (int32_t v : m) {
+            uint64_t x = static_cast<uint64_t>(static_cast<uint32_t>(v)) + 0x9E3779B97F4A7C15ULL;
+            x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+            h ^= x ^ (x >> 31);
+            h = (h << 13) | (h >> 51);
+        }
+        return h;
+    }
+
+    void rehash() {
+        size_t new_cap = slots.size() * 2;
+        size_t new_mask = new_cap - 1;
+        std::vector<int32_t> new_slots(new_cap, -1);
+        for (size_t id = 0; id < monoms.size(); ++id) {
+            size_t s = static_cast<size_t>(hashes[id]) & new_mask;
+            while (new_slots[s] >= 0) s = (s + 1) & new_mask;
+            new_slots[s] = static_cast<int32_t>(id);
+        }
+        slots.swap(new_slots);
+        mask = new_mask;
+    }
+
+    int32_t get_or_create(const std::vector<int32_t>& m) {
+        if ((n_unique + 1) * 10 >= slots.size() * 6) rehash();
+        uint64_t h = hash_monom(m);
+        size_t s = static_cast<size_t>(h) & mask;
+        while (slots[s] >= 0) {
+            int32_t id = slots[s];
+            if (hashes[id] == h && monoms[id] == m) return id;
+            s = (s + 1) & mask;
+        }
+        int32_t new_id = static_cast<int32_t>(monoms.size());
+        monoms.push_back(m);
+        hashes.push_back(h);
+        coeffs.push_back(0ULL);
+        in_var_lists.push_back(0);
+        slots[s] = new_id;
+        n_unique++;
+        return new_id;
+    }
+};
+
+static std::vector<int32_t> merge_monoms_sorted(const std::vector<int32_t>& a, const std::vector<int32_t>& b) {
+    std::vector<int32_t> out;
+    out.reserve(a.size() + b.size());
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i] < b[j]) out.push_back(a[i++]);
+        else if (b[j] < a[i]) out.push_back(b[j++]);
+        else { out.push_back(a[i++]); j++; }
+    }
+    while (i < a.size()) out.push_back(a[i++]);
+    while (j < b.size()) out.push_back(b[j++]);
+    return out;
+}
+
+static std::tuple<bool, int64_t, int64_t> verify_dag_one_prime(
+    int32_t max_var,
+    const std::vector<int>& gate_ops,
+    const std::vector<int32_t>& gate_out,
+    const std::vector<int32_t>& gate_in0,
+    const std::vector<int32_t>& gate_in1,
+    const std::vector<int32_t>& a_bits,
+    const std::vector<int32_t>& b_bits,
+    const std::vector<int32_t>& z_bits,
+    uint64_t p
+) {
+    MonomArena arena(65536);
+    std::vector<std::vector<int32_t>> var_to_mids(static_cast<size_t>(max_var + 1));
+    int64_t active_cnt = 0;
+    int64_t max_active = 0;
+
+    auto add_term = [&](const std::vector<int32_t>& m, uint64_t delta) {
+        delta %= p;
+        if (delta == 0ULL) return;
+        int32_t id = arena.get_or_create(m);
+        uint64_t old_c = arena.coeffs[id];
+        uint64_t new_c = old_c + delta;
+        if (new_c >= p) new_c -= p;
+        arena.coeffs[id] = new_c;
+        if (old_c == 0ULL && new_c != 0ULL) {
+            active_cnt++;
+            if (active_cnt > max_active) max_active = active_cnt;
+            if (!arena.in_var_lists[id]) {
+                arena.in_var_lists[id] = 1;
+                for (int32_t v : arena.monoms[id]) var_to_mids[v].push_back(id);
+            }
+        } else if (old_c != 0ULL && new_c == 0ULL) {
+            active_cnt--;
+        }
+    };
+
+    uint64_t pow2 = 1ULL;
+    for (size_t k = 0; k < z_bits.size(); ++k) {
+        add_term({z_bits[k]}, pow2);
+        pow2 <<= 1;
+        if (pow2 >= p) pow2 -= p;
+    }
+    uint64_t pow_i = 1ULL;
+    for (size_t i = 0; i < a_bits.size(); ++i) {
+        uint64_t pow_ij = pow_i;
+        for (size_t j = 0; j < b_bits.size(); ++j) {
+            int32_t va = a_bits[i], vb = b_bits[j];
+            std::vector<int32_t> m = (va == vb) ? std::vector<int32_t>{va}
+                                   : ((va < vb) ? std::vector<int32_t>{va, vb} : std::vector<int32_t>{vb, va});
+            add_term(m, p - (pow_ij % p));
+            pow_ij <<= 1;
+            if (pow_ij >= p) pow_ij -= p;
+        }
+        pow_i <<= 1;
+        if (pow_i >= p) pow_i -= p;
+    }
+
+    std::vector<std::pair<std::vector<int32_t>, uint64_t>> q_terms;
+    std::vector<std::pair<std::vector<int32_t>, uint64_t>> g_poly;
+    for (int64_t gi = static_cast<int64_t>(gate_ops.size()) - 1; gi >= 0; --gi) {
+        int32_t out_v = gate_out[gi];
+        auto& mlist = var_to_mids[out_v];
+        if (mlist.empty()) continue;
+
+        q_terms.clear();
+        for (int32_t id : mlist) {
+            uint64_t c = arena.coeffs[id];
+            if (c == 0ULL) continue;
+            arena.coeffs[id] = 0ULL;
+            arena.in_var_lists[id] = 0;
+            active_cnt--;
+            std::vector<int32_t> mq;
+            mq.reserve(arena.monoms[id].size());
+            for (int32_t v : arena.monoms[id]) {
+                if (v != out_v) mq.push_back(v);
+            }
+            q_terms.push_back({std::move(mq), c});
+        }
+        mlist.clear();
+        if (q_terms.empty()) continue;
+
+        int op = gate_ops[gi];
+        int32_t a = gate_in0[gi], b = gate_in1[gi];
+        g_poly.clear();
+        std::vector<int32_t> ab = (a == b) ? std::vector<int32_t>{a} : ((a < b) ? std::vector<int32_t>{a, b} : std::vector<int32_t>{b, a});
+        if (op == 0) g_poly.push_back({{a}, 1ULL});
+        else if (op == 1) { g_poly.push_back({{}, 1ULL}); g_poly.push_back({{a}, p - 1ULL}); }
+        else if (op == 2) g_poly.push_back({ab, 1ULL});
+        else if (op == 3) { g_poly.push_back({{}, 1ULL}); g_poly.push_back({ab, p - 1ULL}); }
+        else if (op == 4 && a != b) { g_poly.push_back({{a}, 1ULL}); g_poly.push_back({{b}, 1ULL}); g_poly.push_back({ab, p - 2ULL}); }
+        else if (op == 5) {
+            if (a == b) g_poly.push_back({{}, 1ULL});
+            else { g_poly.push_back({{}, 1ULL}); g_poly.push_back({{a}, p - 1ULL}); g_poly.push_back({{b}, p - 1ULL}); g_poly.push_back({ab, 2ULL}); }
+        } else if (op == 6) {
+            if (a == b) g_poly.push_back({{a}, 1ULL});
+            else { g_poly.push_back({{a}, 1ULL}); g_poly.push_back({{b}, 1ULL}); g_poly.push_back({ab, p - 1ULL}); }
+        } else if (op == 7) {
+            if (a == b) { g_poly.push_back({{}, 1ULL}); g_poly.push_back({{a}, p - 1ULL}); }
+            else { g_poly.push_back({{}, 1ULL}); g_poly.push_back({{a}, p - 1ULL}); g_poly.push_back({{b}, p - 1ULL}); g_poly.push_back({ab, 1ULL}); }
+        }
+
+        for (const auto& qt : q_terms) {
+            for (const auto& gp : g_poly) {
+                add_term(merge_monoms_sorted(qt.first, gp.first), mulmod_61(qt.second, gp.second, p));
+            }
+        }
+    }
+
+    int64_t rem_nz = 0;
+    for (uint64_t c : arena.coeffs) if (c != 0ULL) rem_nz++;
+    return {rem_nz == 0, rem_nz, max_active};
+}
+
+std::tuple<bool, int64_t, int64_t> verify_arithmetic_circuit_dag_cpp(
+    int32_t max_var,
+    const std::vector<int>& gate_ops,
+    const std::vector<int32_t>& gate_out,
+    const std::vector<int32_t>& gate_in0,
+    const std::vector<int32_t>& gate_in1,
+    const std::vector<int32_t>& a_bits,
+    const std::vector<int32_t>& b_bits,
+    const std::vector<int32_t>& z_bits,
+    const std::vector<uint64_t>& primes
+) {
+    bool all_ok = true;
+    int64_t max_rem = 0, max_act = 0;
+    #pragma omp parallel for schedule(dynamic) if (primes.size() > 1)
+    for (size_t pi = 0; pi < primes.size(); ++pi) {
+        auto [ok, rem, act] = verify_dag_one_prime(
+            max_var, gate_ops, gate_out, gate_in0, gate_in1, a_bits, b_bits, z_bits, primes[pi]
+        );
+        #pragma omp critical
+        {
+            if (!ok) all_ok = false;
+            if (rem > max_rem) max_rem = rem;
+            if (act > max_act) max_act = act;
+        }
+    }
+    return {all_ok, max_rem, max_act};
+}
+
 PYBIND11_MODULE(_core, m) {
     m.doc() = "FOLD C++20 Hardware-Native Core Acceleration Engine";
     m.def("mulmod_61", &mulmod_61, "Single-instruction 128-bit modular multiplication");
@@ -773,5 +984,6 @@ PYBIND11_MODULE(_core, m) {
     m.def("pass1_heap_peel_multi_prime", &pass1_heap_peel_multi_prime_cpp, "OpenMP multi-prime Pass 1 peeling");
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");
     m.def("f2_bitpacked_solve", &f2_bitpacked_solve_cpp, "C++20 64-bit word-packed F_2 Gaussian elimination");
+    m.def("verify_arithmetic_circuit_dag", &verify_arithmetic_circuit_dag_cpp, "C++20 multi-prime DAG gate-cone multiplier verifier");
 }
 
