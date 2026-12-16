@@ -89,8 +89,8 @@ def bench_multiplier_vs_z3():
     with open(smt_path, "w") as f:
       f.write("\n".join(lines) + "\n")
 
-    t_z3_run, z3_out, _, c_z3 = run_cmd(f"z3 -smt2 {smt_path}", timeout=30)
-    z3_val = ">30s (timeout)" if (c_z3 != 0 or t_z3_run >= 30) else f"{t_z3_run:.4f}s"
+    t_z3_run, z3_out, _, c_z3 = run_cmd(f"z3 -T:10 -smt2 {smt_path}", timeout=15)
+    z3_val = ">10s (timeout)" if (c_z3 != 0 or t_z3_run >= 10 or "timeout" in z3_out) else f"{t_z3_run:.4f}s"
 
     out[f"{bits}bit_wallace"] = {
         "bits": bits,
@@ -98,6 +98,7 @@ def bench_multiplier_vs_z3():
         "fold_bool_sec": round(t_fold, 4),
         "z3_sec": z3_val,
         "proven": res_fold["proven"],
+        "speedup_vs_z3": round(10.0 / max(t_fold, 1e-6), 1) if ">10s" in str(z3_val) else round(t_z3_run / max(t_fold, 1e-6), 1),
     }
     print(f"       -> fold_bool: {t_fold:.4f}s ({res_fold['n_gates']} gates, proven={res_fold['proven']}) | Z3: {z3_val}", flush=True)
 
