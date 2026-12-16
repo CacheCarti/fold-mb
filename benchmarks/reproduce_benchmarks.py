@@ -57,16 +57,27 @@ def _run_singular_live(sing_bin: str, code: str, timeout: float = 20.0):
 
 
 def _verify_pfd_residual(nbc_dict, denom_forms, vars_z, init_m, num_expr=sp.Integer(1)):
+  from fractions import Fraction
   dmap = dict(denom_forms)
   subs = {v: sp.Rational(7 + 3 * idx, 5 + 2 * idx) for idx, v in enumerate(vars_z)}
-  dvals = {lbl: expr.subs(subs) for lbl, expr in dmap.items()}
-  orig = num_expr.subs(subs) / sp.Mul(*(dmap[lbl].subs(subs) ** pw for (lbl, _), pw in zip(denom_forms, init_m) if pw > 0))
-  recon = sp.Integer(0)
+  dvals = {}
+  for lbl, expr in dmap.items():
+    rv = sp.Rational(expr.subs(subs))
+    dvals[lbl] = Fraction(int(rv.p), int(rv.q))
+  num_r = sp.Rational(num_expr.subs(subs))
+  orig = Fraction(int(num_r.p), int(num_r.q))
+  for (lbl, _), pw in zip(denom_forms, init_m):
+    if pw > 0:
+      orig /= dvals[lbl] ** pw
+  recon = Fraction(0)
   for (lbls, pows), coeff in nbc_dict.items():
-    c_val = coeff.subs(subs) if hasattr(coeff, "subs") else coeff
-    den_v = sp.Mul(*(dvals[l] ** p for l, p in zip(lbls, pows))) if lbls else sp.Integer(1)
-    recon += c_val / den_v
-  return sp.simplify(recon - orig) == 0
+    cv = sp.Rational(coeff.subs(subs) if hasattr(coeff, "subs") else coeff)
+    c_f = Fraction(int(cv.p), int(cv.q))
+    den_v = Fraction(1)
+    for l, p in zip(lbls, pows):
+      den_v *= dvals[l] ** p
+    recon += c_f / den_v
+  return recon == orig
 
 
 def run_reproduction_suite():
