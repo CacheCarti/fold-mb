@@ -1330,7 +1330,7 @@ def solve_baikov_multicut_gluing(
             continue
 
     sec_set = set(sec)
-    use_dj = (syzygy_method == "desnanot_jacobi") or (syzygy_method == "auto" and len(sec) >= 3)
+    use_dj = (syzygy_method == "desnanot_jacobi") or (syzygy_method == "auto" and len(sec) >= 4)
     syz_res = None
     if use_dj:
       from .baikov_blueprint_c import desnanot_jacobi_cut_syzygies
