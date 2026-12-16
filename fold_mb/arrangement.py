@@ -100,13 +100,28 @@ class HyperplaneArrangement:
     compute_fn = (
         _compute_circuit_sub_flint if HAS_FLINT else _compute_circuit_sub_sympy
     )
+    var_masks = []
+    for i in range(self.M):
+      vm = 0
+      for col, val in enumerate(self.normals[i]):
+        if val != 0:
+          vm |= 1 << col
+      var_masks.append(vm)
     max_size = min(self.r + 1, len(idx_list))
     found_masks = [pm for pm, _, _, _, _ in self._circuit_masks]
     for size in range(2, max_size + 1):
       for sub in combinations(idx_list, size):
         smask = 0
+        # Necessary condition for minimal circuit: every variable in sub appears >= 2 times
+        seen_once = 0
+        seen_twice = 0
         for i in sub:
           smask |= 1 << i
+          vm = var_masks[i]
+          seen_twice |= seen_once & vm
+          seen_once |= vm
+        if seen_once != seen_twice:
+          continue
         if any((smask & pm) == pm for pm in found_masks):
           continue
         res = compute_fn(sub, self.normals, self.consts, self.r)

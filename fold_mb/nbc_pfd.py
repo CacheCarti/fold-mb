@@ -526,10 +526,8 @@ def _pass1_jit_crt(arr, init_m, return_int_fracs=False):
 
   if not arr._circuit_masks:
     active_idx = [i for i, p in enumerate(init_m) if p > 0]
-    if len(active_idx) <= 14:
+    if len(active_idx) <= 64:
       arr._compute_circuits_on(active_idx)
-    elif M <= 12:
-      arr._compute_all_circuits()
     else:
       return None
 

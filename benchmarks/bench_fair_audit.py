@@ -52,8 +52,9 @@ def main():
 
   q_vars = ",".join(f"q{i}" for i in range(1, 12))
   recip11 = ",".join(f"q{i+1}*({e})-1" for i, (_, e) in enumerate(d75_11))
+  mon11 = "*".join(f"q{i+1}^{pw75_11[i]}" for i in range(11))
   open("/tmp/s75_slim.sing", "w").write(
-      f'ring R=0,({q_vars},c2,c3,c4,c5),dp; ideal I={recip11}; system("--ticks-per-sec",1000); int t0=rtimer; ideal G=slimgb(I); print("MS:"+string(rtimer-t0)); quit;\n'
+      f'ring R=0,({q_vars},c2,c3,c4,c5),dp; ideal I={recip11}; system("--ticks-per-sec",1000); int t0=rtimer; ideal G=slimgb(I); poly r=reduce({mon11},G); print("MS:"+string(rtimer-t0)); quit;\n'
   )
   _, s75_slim_out, _, c_slim11 = run_cmd("Singular -q /tmp/s75_slim.sing", timeout=30)
   dt_s75_slim = parse_sing_ms(s75_slim_out) if c_slim11 == 0 else ">30s"
@@ -66,13 +67,31 @@ def main():
   }
   print(f"[1A] (14,75) 11d/4v: fold-mb={dt75_11:.4f}s ({len(nbc75_11)} terms) | Singular slimgb={dt_s75_slim}s | Singular pfd.lib=>60s", flush=True)
 
-  # 1B. Full 15-denom / 5-var Entry (14, 75) wide C++20
-  d75_15 = d75_11 + [("D11", c1), ("D12", c1 + c2), ("D13", c1 - c3 + 1), ("D14", c1 + c4 + c5)]
-  pw75_15 = pw75_11 + (1, 1, 1, 1)
-  nbc75_15, p1_15, _, dt75_15 = fold_mb_nbc_reduce(sp.Integer(1), d75_15, (c1, c2, c3, c4, c5), init_m=pw75_15, backend="modp")
+  # 1B. EXACT Full 15-denom / 5-var Entry (14, 75) matching LinApart3 entry_14_075_cache.frm
+  eps = sp.Symbol("eps")
+  d75_15 = d75_11 + [
+      ("E0", -1 + eps), ("E1", -1 + 2 * eps), ("E2", -1 + 3 * eps), ("E3", -1 + 4 * eps),
+  ]
+  pw75_15 = pw75_11 + (1, 2, 1, 1)
+  nbc75_15, p1_15, p2_15, dt75_15 = fold_mb_nbc_reduce(
+      sp.Integer(1), d75_15, (eps, c2, c3, c4, c5), init_m=pw75_15, backend="modp"
+  )
   q_vars15 = ",".join(f"q{i}" for i in range(1, 16))
   recip15 = ",".join(f"q{i+1}*({e})-1" for i, (_, e) in enumerate(d75_15))
+  mon15 = "*".join(f"q{i+1}^{pw75_15[i]}" for i in range(15))
   open("/tmp/s75_15_slim.sing", "w").write(
+      f'ring R=0,({q_vars15},eps,c2,c3,c4,c5),dp; ideal I={recip15}; system("--ticks-per-sec",1000); int t0=rtimer; ideal G=slimgb(I); poly r=reduce({mon15},G); print("MS:"+string(rtimer-t0)); quit;\n'
+  )
+  _, s75_15_out, _, c_slim15 = run_cmd("Singular -q /tmp/s75_15_slim.sing", timeout=30)
+  dt_s75_15_slim = parse_sing_ms(s75_15_out) if c_slim15 == 0 else ">30s"
+  out["entry_14_075_full_15d_5v"] = {
+      "fold_mb_sec": round(dt75_15, 4),
+      "fold_mb_pass1_sec": round(p1_15, 4),
+      "fold_mb_pass2_sec": round(p2_15, 4),
+      "terms": len(nbc75_15),
+      "singular_slimgb_reduce_sec": dt_s75_15_slim,
+  }
+  print(f"[1B] EXACT Full (14,75) 15d/5v: fold-mb={dt75_15:.4f}s (P1={p1_15:.4f}s, {len(nbc75_15)} terms) | Singular slimgb+reduce={dt_s75_15_slim}s", flush=True)
 
   # 2. Power-Ladder (Table 2A: r=4, M=6 coupled arrangement, nu_e = 1..4)
   z1, z2, z3, z4 = sp.symbols("z1 z2 z3 z4")
@@ -137,15 +156,3 @@ def main():
 
 if __name__ == "__main__":
   main()
-
-      f'ring R=0,({q_vars15},c1,c2,c3,c4,c5),dp; ideal I={recip15}; system("--ticks-per-sec",1000); int t0=rtimer; ideal G=slimgb(I); print("MS:"+string(rtimer-t0)); quit;\n'
-  )
-  _, s75_15_out, _, c_slim15 = run_cmd("Singular -q /tmp/s75_15_slim.sing", timeout=30)
-  dt_s75_15_slim = parse_sing_ms(s75_15_out) if c_slim15 == 0 else ">30s"
-  out["entry_15d_5v_wide"] = {
-      "fold_mb_sec": round(dt75_15, 4),
-      "fold_mb_pass1_sec": round(p1_15, 4),
-      "terms": len(nbc75_15),
-      "singular_slimgb_sec": dt_s75_15_slim,
-  }
-  print(f"[1B] 15d/5v wide C++20: fold-mb={dt75_15:.4f}s (P1={p1_15:.4f}s, {len(nbc75_15)} terms) | Singular slimgb={dt_s75_15_slim}s", flush=True)

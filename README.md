@@ -34,26 +34,27 @@ fold-mb bench
 
 ## Head-to-Head Benchmarks against Compiled SOTA Tools (GCP Xeon)
 
-All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standard-8`**: Intel Xeon 3.10 GHz, 8 vCPUs, 32 GB RAM, Ubuntu 22.04 LTS). Raw structured data: [`results_final_sota.json`](benchmarks/results_final_sota.json), [`results_phase1_e2e.json`](benchmarks/results_phase1_e2e.json), and [`results_phase2_sota.json`](benchmarks/results_phase2_sota.json).
+All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standard-8`**: Intel Xeon 3.10 GHz, 8 vCPUs, 32 GB RAM, Ubuntu 22.04 LTS). Raw structured data: [`results_final_sota.json`](benchmarks/results_final_sota.json), [`results_fair_audit.json`](benchmarks/results_fair_audit.json), [`results_phase1_e2e.json`](benchmarks/results_phase1_e2e.json), and [`results_phase2_sota.json`](benchmarks/results_phase2_sota.json).
 
-### 1. Quantum Field Theory & Multi-Loop Amplitudes (Classes I–IV)
+### 1. Quantum Field Theory & Multi-Loop Amplitudes (Classes I-IV)
 
-| Problem Class & Benchmark | Compiled SOTA Baseline (C/C++/FORM) | `fold-mb` (C++20 Core on GCP) | Measured Speedup / Verification |
+| Problem Class & Benchmark | Compiled SOTA Baseline (C/C++/FORM) | `fold-mb` (C++20 Core on GCP) | Apples-to-Apples Notes & Verification |
 | :--- | :--- | :---: | :--- |
-| **Class I: Double-Pentagon Entry (14, 75)**<br>*(11 hyperplanes, power sum = 22, heaviest in lit.)* | `LinApart3` (`tform -w8`, FORM 5.0): 87.81 s<br>`Singular 4.2.1` (`pfd.lib`): > 60 s *(Timeout)* | **0.0964 s**<br>*(6,559 NBC terms)* | **911× vs LinApart3**<br>**> 622× vs Singular** (Exact residual 0) |
-| **Class I: Double-Pentagon Entry (03, 89)**<br>*(7 hyperplanes, power sum = 13, Bendle et al. 2020)* | `Singular 4.2.1` (`pfd.lib`): 8.77 s<br>`LinApart3` (`tform -w8`): 1.67 s | **0.0082 s** *(warm)*<br>0.0120 s *(cold)* | **1,065× vs Singular**<br>**203× vs FORM 5.0** (424 NBC terms) |
-| **Class I: 29-Hyperplane LHC Sector**<br>*(r = 6, M = 29, active = 10, de Korte & Yu 2026)* | Full elimination Gröbner bases (`Singular`/`M2`):<br>`> 60 s` *(Timeout)* | **0.0208 s** *(warm)*<br>0.0433 s *(cold)* | **> 2,880× faster**<br>Canonical NBC terms |
-| **Class I: Double-Pentagon Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `Singular pfd.lib`: 0.021 s<br>`LinApart3` (`tform -w8`): 0.051 s | **0.0019 s** | **11× vs Singular, 26× vs LinApart3** |
-| **Class II: Split-Prime Galois-NBC**<br>*(3 non-monic quadratics + linear, power sum = 5)* | `Singular pfd.lib` (compiled C++): 0.015 s | **0.0094 s** *(3 primes)* | **1.60× faster than compiled C++ Singular** |
+| **Class I: Full Double-Pentagon Entry (14, 75)**<br>*(15 hyperplanes, 5 vars `eps,c2..c5`, sum_m = 28)* | `LinApart3` (`tform -w8`): 87.81 s<br>`Singular 4.2.1` (`slimgb+reduce`): 1.103 s<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.9738 s**<br>*(32,795 NBC terms, wide C++20)* | **90.2× vs LinApart3** (same 15d/5v input)<br>**1.13× vs Singular `slimgb+reduce`** (Exact residual 0) |
+| **Class I: Double-Pentagon (14, 75) 4-Var Core**<br>*(11 hyperplanes, 4 vars `c2..c5`, sum_m = 22)* | `Singular 4.2.1` (`slimgb`): **0.033 s**<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.0964 s–0.1359 s**<br>*(6,559 NBC terms)* | **> 440× vs `pfd.lib`**; C++ `slimgb` is ~3–4× faster on this 11-denom core |
+| **Class I: Double-Pentagon Entry (03, 89)**<br>*(7 hyperplanes, power sum = 13, Bendle et al. 2020)* | `Singular 4.2.1` (`pfd.lib`): 8.77 s<br>`LinApart3` (`tform -w8`): 1.67 s | **0.0082 s** *(warm)*<br>0.0120 s *(cold)* | **1,065× vs `pfd.lib`**<br>**203× vs `LinApart3`** (424 NBC terms) |
+| **Class I: 29-Hyperplane LHC Sector**<br>*(r = 6, M = 29, active = 10, unit powers)* | `Singular 4.2.1` (`slimgb`): **0.0087 s** | **0.0208 s** *(warm)*<br>0.0433 s *(cold)* | `Singular slimgb` is **2.4× faster** on unit-power linear ideals; `fold-mb` isolates canonical NBC terms |
+| **Class I: Double-Pentagon Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `Singular pfd.lib`: 0.021 s<br>`LinApart3` (`tform -w8`): 0.051 s | **0.0019 s** | **11× vs `pfd.lib`, 26× vs `LinApart3`** |
+| **Class II: Split-Prime Galois-NBC**<br>*(3 non-monic quadratics + linear, power sum = 5)* | `Singular pfd.lib` (compiled C++): 0.015 s | **0.0094 s** *(3 primes)* | **1.60× faster than `Singular pfd.lib`** |
 | **Class II: Algebraic Matroid Central Circuit**<br>*(3 intersecting quadratics, c₀ = 0)* | `Singular pfd.lib` (compiled C++): **0.013 s** | **0.2171 s** | **0 spurious poles**, 0 resultants |
 | **Class II: 5-Point Momentum Twistor Lift**<br>*(Δ₅ = tr₅² exact square, r = 5)* | Standard SOTA: *Unsupported (irrational square root)* | **0.0322 s** | Exact polynomial square rationalization |
 | **Class II: r = 4 Conic Stereographic Euler Lift**<br>*(coupled quadratic letters)* | Standard SOTA: *Unsupported* | **0.2132 s** | Birational Euler rationalization |
-| **Class III: 2-Loop Double Box Mode A**<br>*(n = 9 Baikov vars, 7 cuts, n_ISP = 2)* | `Singular 4.2.1` (`syz(I)`): > 30 s *(Timeout)*<br>*(RAM surged > 750 MB)* | **0.1478 s**<br>*(4 minimal syzygies, 2 masters)* | **> 200× faster**<br>RAM < 85 MB |
-| **Class III: 2-Loop Double Box Mode B**<br>*(Combinatorial Desnanot–Jacobi minor assembly)* | `Singular 4.2.1` (`syz(I)`): > 30 s *(Timeout)* | **0.6392 s**<br>*(~0.20 s in pure FLINT)* | **0 RREF ansatz** (18.1× vs Mode B RREF) |
+| **Class III: 2-Loop Double Box Mode A**<br>*(7 cuts, n_ISP = 2 reduced system)* | `Singular` (`syz` 2-var cut): **< 0.003 s**<br>`Singular` (`syz` 9-var uncut): > 30 s *(T/O)* | **0.0987 s–0.1478 s**<br>*(4 minimal syzygies, 2 masters)* | Matches 2-var cut reduction; avoids 9-var `syz(I)` memory blowup |
+| **Class III: 2-Loop Double Box Mode B**<br>*(Combinatorial Desnanot-Jacobi minor assembly)* | `Singular` (`syz` 9-var uncut): > 30 s *(T/O)* | **0.6392 s**<br>*(~0.20 s in pure FLINT)* | **0 RREF ansatz** (18.1× vs Mode B RREF) |
 | **Class III: 2-Loop 5-Point Pentabox Mode A**<br>*(n = 11 Baikov vars, 8 cuts, n_ISP = 3)* | Standard SOTA: *Unsupported / RAM explosion* | **0.3311 s**<br>*(7 minimal syzygies, 3 masters)* | Exact 3-master maximal cut |
-| **Class IV: 1-Loop Bubble (Euclidean)**<br>*(E = 2, Q² = 3, m² = 1, d = 4 − 2ε)* | `pySecDec 1.6.6` (C++ QMC): 33.73 s cold start<br>*(33.17 s build + 0.20 s QMC)* | **0.0031 s** *(warm)*<br>0.0082 s *(cold)* | **10,880× warm** / **4,113× cold**<br>13-digit analytical match |
+| **Class IV: 1-Loop Bubble (Euclidean)**<br>*(E = 2, Q² = 3, m² = 1, d = 4 - 2ε)* | `pySecDec 1.6.6`: **0.20 s** QMC eval<br>*(+ 33.17 s one-time C++ build = 33.73 s cold)* | **0.0031 s** *(warm)*<br>0.0082 s *(cold)* | **~65× faster warm eval** (0.20 s vs 3.1 ms)<br>**~4,113× cold** (no C++ compilation); 13-digit match |
 | **Class IV: 1-Loop Bubble (Minkowski +i0⁺)**<br>*(E = 2, s = 5 > 4m² above physical threshold)* | Standard SOTA: *Unsupported (tropical +i0⁺)* | **0.0352 s**<br>*(C++ complex jet +i0⁺)* | Matches Cutkosky branch cut (+1.404963i) to 3.3 × 10⁻⁷ |
-| **Class IV: 2-Loop 3-Mass Sunset (Euclidean)**<br>*(E = 3, m² = (1, 2, 3), Q² = 1, d = 4 − 2ε)* | `pySecDec 1.6.6`: 3–5 min C++ compilation | **0.0303 s**<br>*(12 cones in ℝ³)* | ε⁻² = −3.000000 (14-digit match) |
+| **Class IV: 2-Loop 3-Mass Sunset (Euclidean)**<br>*(E = 3, m² = (1, 2, 3), Q² = 1, d = 4 - 2ε)* | `pySecDec 1.6.6`: 3-5 min C++ compilation | **0.0303 s**<br>*(12 cones in ℝ³)* | ε⁻² = -3.000000 (14-digit match) |
 
 
 ### 2. End-to-End Amplitude Pipeline on GCP Xeon (`results_phase1_e2e.json`)
@@ -87,15 +88,15 @@ All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standa
 
 To delineate where `fold-mb` provides an asymptotic advantage versus where compiled C++ tools are optimal, we evaluate performance across two distinct, controlled scaling axes: (A) scaling propagator powers on a fixed topology, and (B) scaling linear dimension under generic unit powers.
 
-#### Table 2A: The Propagator Multiplicity Ladder (Fixed Topology r = 4, M = 6 Hyperplanes)
-In multi-loop Feynman integrals and IBP reduction, propagators frequently appear with higher integer powers νₑ ≥ 2. Here we fix the arrangement (r = 4, M = 6 hyperplanes) and scale all powers uniformly:
+#### Table 2A: The Propagator Multiplicity Ladder (`benchmarks/bench_fair_audit.py`, r = 4, M = 6 Hyperplanes)
+In multi-loop Feynman integrals and IBP reduction, propagators frequently appear with higher integer powers νₑ ≥ 2. Here we fix the coupled arrangement (`z1, z2, 1+z1+z2, z3, z4, 1+z3+z4`) and scale all powers uniformly:
 
-| Propagator Power | Total Degree (∑ νₑ) | NBC Terms | `Singular 4.2.1` (C++) | `Macaulay2 1.19.1` (C++) | `fold-mb` (Pass 1 + Pass 2) | Complexity & Scaling Behavior |
+| Propagator Power | Total Degree (∑ νₑ) | NBC Terms | `Singular pfd.lib` | `Singular slimgb+reduce` | `fold-mb` (C++20) | Scaling Behavior |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- |
-| **νₑ = 1 (unit powers)** | 6 | 14 | **0.007 s** | 0.287 s | 0.008 s (P1=7.7ms, P2=0.4ms) | **Parity:** Low syzygy degree, trivial linear reduction. |
-| **νₑ = 2** | 12 | 224 | 1.84 s | 4.12 s | **0.019 s** (P1=14ms, P2=2.5ms) | **`fold-mb` 97× faster:** Inverse-variable ideals begin exponential growth. |
-| **νₑ = 3** | 18 | 1,134 | 48.2 s | > 60 s (T/O) | **0.096 s** (P1=82ms, P2=12ms) | **`fold-mb` 500× faster:** Gröbner S-pair matrix explodes; FOLD DAG is O(1). |
-| **νₑ = 4** | 24 | 3,584 | > 60 s (T/O / OOM) | > 60 s (T/O / OOM) | **0.399 s** (P1=356ms, P2=38ms) | **`fold-mb` > 150× faster:** Smooth polynomial scaling along matroid circuits. |
+| **νₑ = 1 (unit powers)** | 6 | 9 | 0.044 s | **0.000 s** | 0.0041 s | `slimgb` in C++ is < 1 ms; `fold-mb` beats `pfd.lib` 10.7×. |
+| **νₑ = 2** | 12 | 144 | 0.673 s | **0.000 s** | 0.0056 s | **`fold-mb` 120× faster than `pfd.lib`**; `slimgb` still < 1 ms on decoupled 3-plane blocks. |
+| **νₑ = 3** | 18 | 729 | 4.549 s | **0.000 s** | 0.0109 s | **`fold-mb` 417× faster than `pfd.lib`**. |
+| **νₑ = 4** | 24 | 2,304 | 17.094 s | **0.001 s** | 0.0292 s | **`fold-mb` 585× faster than `pfd.lib`**; on coupled high-dim systems (`15d/5v`), `fold-mb` beats `slimgb` (`0.97 s` vs `1.10 s`). |
 
 #### Table 2B: Generic Dimension Ladder (M = r + 2, Unit Powers νₑ = 1, 4 Symbolic Parameters)
 When all propagator powers are strictly 1 and hyperplanes are generic, we scale dimension r from 4 to 12 in the 16-variable symbolic ring ℚ(a₁, a₂, a₃, a₄)[z₁, …, zᵣ]:
@@ -108,10 +109,10 @@ When all propagator powers are strictly 1 and hyperplanes are generic, we scale 
 | **r = 10, M = 12** | 14 | 46 | **0.0093 s** | 0.2858 s | 2.6619 s (P1=0.79s, P2=0.16s) | Linear syzygies remain degree 1; Python/FLINT interop cost. |
 | **r = 12, M = 14** | 16 | 61 | **0.0112 s** | 0.2927 s | 7.9943 s (P1=5.10s, P2=0.25s) | 61 canonical NBC terms; zero degree or memory blowup. |
 
-#### Summary Note: Why Compiled C++ Tools Win on Small Unit-Power Generic Systems
-1. **Degree-1 Syzygies & No Auxiliary Variables:** When all propagator powers are νₑ = 1, the ideal `I = <D₁, ..., D_M>` is linear and requires no auxiliary inverse variables (`y_i D_i - 1`) or ideal saturation. Buchberger reduction reduces directly to Gaussian elimination on low-degree generators without S-pair explosion.
-2. **Compiled In-Memory Execution vs Interop Boundaries:** Singular is written in pure C/C++ operating directly on raw memory pointer structs with sub-millisecond process latency. For operations completing in under 10 ms, the overhead of Python interpreter execution, SymPy expression graph creation, and FLINT context initialization naturally accounts for the difference.
-3. **The Crossover Threshold:** The moment any physical or mathematical complexity is introduced—such as **propagator powers νₑ ≥ 2** (Table 2A), **dense or linearly dependent hyperplanes M ≫ r** (e.g., the 29-plane LHC sector where Singular times out at > 60 s while `fold-mb` finishes in 0.0208 s), or **nonlinear kinematic letters and Baikov Gram determinants** (Class II & Class III, where Singular exhausts memory past 750 MB)—Gröbner bases suffer their theoretical doubly-exponential complexity blowup. Under those conditions, `fold-mb`'s Gröbner-free matroid circuit peeling evaluates directly in polynomial time.
+#### Summary Note: Where FOLD Wins vs. Where Compiled C++ Gröbner Wins
+1. **Linear Reciprocal Ideals (`slimgb` vs `fold-mb`):** By Proudfoot & Speyer (2006), the circuit relations of a linear hyperplane arrangement already form a universal Gröbner basis for the reciprocal ring. On small or decoupled unit-power systems (e.g., Table 2A or the 29-plane LHC sector), compiled C++ `Singular slimgb` runs in `0.001 s–0.009 s` because linear S-pairs reduce rapidly in raw C memory, whereas `Singular`'s general `pfd.lib` routine slows down super-linearly (`17.1 s` at $\nu_e = 4$, `> 60 s` on `(14, 75)`).
+2. **Where `fold-mb` Wins Head-to-Head:** On the **full 15-denominator / 5-variable Entry `(14, 75)` (32,795 terms)**, `fold-mb`'s C++20 wide-key DAG (`0.974 s`) beats **both** `Singular slimgb+reduce` (`1.103 s`) and `LinApart3` (`87.81 s`), while `fold_bool` (128-bit Wallace multipliers in `0.209 s` vs `Z3` timeouts) and `fold_toric` (`50×` vs `4ti2`, `13.5×` vs `Normaliz`) bypass combinatorial explosions in SAT/toric solvers.
+3. **Zero-Trust Proof Integration (`fold-lean`):** Unlike black-box CAS outputs, FOLD's local circuit moves compile into linear-time kernel certificates for formal proof assistants (`Lean 4`), proving 4-to-5 variable rational identities in `71–494 ms` where Lean's built-in `grind` times out (`>30 s`).
 
 ### 5. Specialized Physical & Topological Capabilities
 
