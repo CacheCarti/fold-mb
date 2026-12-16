@@ -316,21 +316,29 @@ def baikov_maximal_cut_isp_syzygies(
     return {tuple(int(e) for e in m): sp.Rational(c) for m, c in p_obj.terms() if c != 0}
 
   w_terms = [[_to_exp_dict(w_cut[r][g]) for g in range(n_gens)] for r in range(len(cut_set))]
-  b_cut = sp.expand(g_mat.subs(sub).det()) if verify else None
-  db_cut = [sp.diff(b_cut, z) for z in isp_vars] if b_cut is not None else None
-
-  use_flint_ver = verify and HAS_FLINT_MODP and n_isp > 0 and b_cut is not None
+  use_flint_ver = verify and HAS_FLINT_MODP and n_isp > 0
+  b_cut = None
+  db_cut = None
   if use_flint_ver:
     try:
       import flint
       isp_ctx = flint.fmpq_mpoly_ctx.get(tuple(str(z) for z in isp_vars), "degrevlex")
       isp_zero = isp_ctx.from_dict({})
-      b_cut_mp = _sympy_to_flint_mpoly(b_cut, isp_ctx, isp_vars)
-      db_cut_mp = [_sympy_to_flint_mpoly(d_e, isp_ctx, isp_vars) for d_e in db_cut]
+      isp_one = isp_ctx.constant(flint.fmpq(1))
+      k_dim = g_mat.rows
+      g_cut_mp = [
+          [_sympy_to_flint_mpoly(g_mat[i, j].subs(sub), isp_ctx, isp_vars) for j in range(k_dim)]
+          for i in range(k_dim)
+      ]
+      b_cut_mp = _sparse_memo_det(g_cut_mp, tuple(range(k_dim)), tuple(range(k_dim)), {}, isp_zero, isp_one)
+      db_cut_mp = [b_cut_mp.derivative(k) for k in range(n_isp)]
       psi_isp_mp = [[_sympy_to_flint_mpoly(psi_isp_sub[g][k], isp_ctx, isp_vars) for k in range(n_isp)] for g in range(n_gens)]
       psi0_mp = [_sympy_to_flint_mpoly(psi0_sub[g], isp_ctx, isp_vars) for g in range(n_gens)]
     except Exception:
       use_flint_ver = False
+  if verify and not use_flint_ver:
+    b_cut = sp.expand(g_mat.subs(sub).det())
+    db_cut = [sp.diff(b_cut, z) for z in isp_vars]
 
   def _isp_monom_exps_deg(d: int) -> List[Tuple[int, ...]]:
     if n_isp == 0:

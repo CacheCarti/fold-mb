@@ -1,47 +1,45 @@
 {
   "entry_14_075_11d_4v": {
-    "fold_mb_sec": 0.0451,
-    "fold_mb_raw_sec": 0.04,
+    "fold_mb_sec": 0.1,
     "terms": 6559,
-    "singular_slimgb_sec": 0.033,
+    "singular_slimgb_sec": 0.047,
     "singular_pfd_lib_sec": ">60s (timeout)"
   },
   "entry_14_075_full_15d_5v": {
-    "fold_mb_sec": 0.2503,
-    "fold_mb_pass1_sec": 0.1323,
-    "fold_mb_pass2_sec": 0.0958,
-    "fold_mb_raw_sec": 0.1835,
+    "fold_mb_sec": 0.2464,
+    "fold_mb_pass1_sec": 0.13,
+    "fold_mb_pass2_sec": 0.0948,
     "terms": 32795,
-    "singular_slimgb_reduce_sec": 1.103
+    "singular_slimgb_reduce_sec": 1.122
   },
   "power_ladder_r4_m6": {
     "nu=1": {
       "terms": 9,
-      "fold_mb_sec": 0.0041,
-      "singular_pfd_lib_sec": 0.044,
+      "fold_mb_sec": 0.0036,
+      "singular_pfd_lib_sec": 0.058,
       "singular_slimgb_sec": 0.0
     },
     "nu=2": {
       "terms": 144,
-      "fold_mb_sec": 0.0056,
-      "singular_pfd_lib_sec": 0.673,
+      "fold_mb_sec": 0.0044,
+      "singular_pfd_lib_sec": 0.675,
       "singular_slimgb_sec": 0.0
     },
     "nu=3": {
       "terms": 729,
-      "fold_mb_sec": 0.0109,
-      "singular_pfd_lib_sec": 4.549,
+      "fold_mb_sec": 0.0067,
+      "singular_pfd_lib_sec": 4.61,
       "singular_slimgb_sec": 0.0
     },
     "nu=4": {
       "terms": 2304,
-      "fold_mb_sec": 0.0292,
-      "singular_pfd_lib_sec": 17.094,
+      "fold_mb_sec": 0.0145,
+      "singular_pfd_lib_sec": 17.384,
       "singular_slimgb_sec": 0.001
     }
   },
   "baikov_dbox_fair": {
-    "fold_mb_2v_sec": 0.0987,
+    "fold_mb_2v_sec": 0.1181,
     "singular_syz_2v_sec": 0.0,
     "singular_syz_9v_sec": ">30s (timeout)"
   }

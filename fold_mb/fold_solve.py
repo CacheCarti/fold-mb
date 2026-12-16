@@ -150,60 +150,104 @@ def _bkk_minkowski_hull(
     return None
 
 
+def _eval_poly_on_flint_mats_modp(
+    poly_terms: List[Tuple[Tuple[int, ...], int]],
+    flint_mats: List["nmod_mat"],
+    b_size: int,
+    p: int,
+) -> "nmod_mat":
+  """Evaluate f(M_{x_1}, ..., M_{x_n}) mod p natively in C-level flint.nmod_mat."""
+  acc = nmod_mat(b_size, b_size, [0] * (b_size * b_size), p)
+  eye_flat = [1 if i == j else 0 for i in range(b_size) for j in range(b_size)]
+  eye = nmod_mat(b_size, b_size, eye_flat, p)
+  pow_cache: Dict[Tuple[int, int], "nmod_mat"] = {}
+
+  def _mat_pow(k: int, e: int) -> "nmod_mat":
+    if e == 0:
+      return eye
+    if e == 1:
+      return flint_mats[k]
+    if (k, e) not in pow_cache:
+      half = _mat_pow(k, e // 2)
+      sq = half * half
+      pow_cache[(k, e)] = (sq * flint_mats[k]) if (e % 2) else sq
+    return pow_cache[(k, e)]
+
+  for exp_t, coeff in poly_terms:
+    c_mod = coeff % p
+    if c_mod == 0:
+      continue
+    term_mat = None
+    for k, e in enumerate(exp_t):
+      if e > 0:
+        mk_e = _mat_pow(k, e)
+        term_mat = mk_e if term_mat is None else (term_mat * mk_e)
+    if term_mat is None:
+      term_mat = eye
+    acc = acc + (c_mod * term_mat)
+  return acc
+
+
 def _macaulay_rref_modp(
     poly_terms_q: List[Tuple[int, List[Tuple[Tuple[int, ...], sp.Rational]]]],
     n_vars: int,
     deg: int,
     p: int,
     hull_eqs=None,
+    struct_cache: Optional[Dict] = None,
 ) -> Tuple[List[Tuple[int, ...]], Dict[Tuple[int, ...], int], List[int], List[int], Dict[int, List[int]]]:
   """Build sparse/BKK-pruned Macaulay matrix M_deg mod p and compute canonical RREF."""
-  raw_rows: List[List[Tuple[Tuple[int, ...], int]]] = []
-  used_monoms = {(0,) * n_vars}
-
-  for f_deg, f_terms in poly_terms_q:
-    if f_deg > deg:
-      continue
-    f_mod = [
-        (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
-        for exp_t, q in f_terms
-        if q != 0
+  cache_key = (deg, None if hull_eqs is None else id(hull_eqs))
+  if struct_cache is not None and cache_key in struct_cache:
+    monoms, col_of, raw_rows_q = struct_cache[cache_key]
+    raw_rows = [
+        [(col_idx, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p) for col_idx, q in nz_q]
+        for nz_q in raw_rows_q
     ]
-    max_shift = deg - f_deg
-    for shift_deg in range(max_shift, -1, -1):
-      for sh in _monomial_exps_deg(n_vars, shift_deg):
-        if hull_eqs is not None:
-          # Keep shift only if shifted support lies inside scaled BKK hull
-          ok_sh = True
-          for exp_t, _ in f_mod:
-            tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
-            # Check a . tot + b <= 1e-6
-            for eq in hull_eqs:
-              if sum(eq[j] * tot[j] for j in range(n_vars)) + eq[n_vars] > 1e-6:
-                ok_sh = False
+  else:
+    raw_rows_q = []
+    used_monoms = {(0,) * n_vars}
+    for f_deg, f_terms in poly_terms_q:
+      if f_deg > deg:
+        continue
+      max_shift = deg - f_deg
+      for shift_deg in range(max_shift, -1, -1):
+        for sh in _monomial_exps_deg(n_vars, shift_deg):
+          if hull_eqs is not None:
+            ok_sh = True
+            for exp_t, _ in f_terms:
+              tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
+              for eq in hull_eqs:
+                if sum(eq[j] * tot[j] for j in range(n_vars)) + eq[n_vars] > 1e-6:
+                  ok_sh = False
+                  break
+              if not ok_sh:
                 break
             if not ok_sh:
-              break
-          if not ok_sh:
-            continue
+              continue
+          row_map_q: Dict[Tuple[int, ...], sp.Rational] = {}
+          for exp_t, c_q in f_terms:
+            if c_q == 0:
+              continue
+            tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
+            row_map_q[tot] = row_map_q.get(tot, sp.Integer(0)) + c_q
+          nz_q = [(m, v) for m, v in row_map_q.items() if v != 0]
+          if nz_q:
+            raw_rows_q.append(nz_q)
+            for m, _ in nz_q:
+              used_monoms.add(m)
 
-        row_map: Dict[Tuple[int, ...], int] = {}
-        for exp_t, c_mod in f_mod:
-          if c_mod == 0:
-            continue
-          tot = tuple(exp_t[j] + sh[j] for j in range(n_vars))
-          row_map[tot] = (row_map.get(tot, 0) + c_mod) % p
-        nz = [(m, v) for m, v in row_map.items() if v != 0]
-        if nz:
-          raw_rows.append(nz)
-          for m, _ in nz:
-            used_monoms.add(m)
+    monoms = sorted(used_monoms, key=lambda m: (sum(m), m), reverse=True)
+    col_of = {m: idx for idx, m in enumerate(monoms)}
+    raw_rows_indexed = [[(col_of[m], v) for m, v in nz_q] for nz_q in raw_rows_q]
+    if struct_cache is not None:
+      struct_cache[cache_key] = (monoms, col_of, raw_rows_indexed)
+    raw_rows = [
+        [(col_idx, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p) for col_idx, q in nz_q]
+        for nz_q in raw_rows_indexed
+    ]
 
-  # Keep columns ordered by grlex descending over reachable monomials only
-  monoms = sorted(used_monoms, key=lambda m: (sum(m), m), reverse=True)
-  col_of = {m: idx for idx, m in enumerate(monoms)}
   n_cols = len(monoms)
-
   if not raw_rows:
     return monoms, col_of, [], list(range(n_cols)), {}
 
@@ -212,17 +256,18 @@ def _macaulay_rref_modp(
     flat = [0] * (n_rows_m * n_cols)
     for r_i, nz in enumerate(raw_rows):
       base_off = r_i * n_cols
-      for m, v in nz:
-        flat[base_off + col_of[m]] = v
+      for col_idx, v in nz:
+        if v != 0:
+          flat[base_off + col_idx] = v
     mat = nmod_mat(n_rows_m, n_cols, flat, p)
     rmat, rank = mat.rref()
-    rref_rows = [[int(rmat[i, j]) for j in range(n_cols)] for i in range(rank)]
+    rref_rows = [[int(x) for x in r] for r in rmat.tolist()[:rank]]
   else:
     rows_mod: List[List[int]] = []
     for nz in raw_rows:
       row = [0] * n_cols
-      for m, v in nz:
-        row[col_of[m]] = v
+      for col_idx, v in nz:
+        row[col_idx] = v
       rows_mod.append(row)
     a = rows_mod
     rank = 0
@@ -298,19 +343,34 @@ def _extract_action_matrices_modp(
     action_mats.append(mk)
 
   if verify_checks:
-    for i in range(n_vars):
-      for j in range(i + 1, n_vars):
-        if _mat_mul_modp(action_mats[i], action_mats[j], p) != _mat_mul_modp(action_mats[j], action_mats[i], p):
+    if HAS_FLINT_MODP:
+      flint_mats = [nmod_mat(b_size, b_size, [x for r in mk for x in r], p) for mk in action_mats]
+      for i in range(n_vars):
+        for j in range(i + 1, n_vars):
+          if flint_mats[i] * flint_mats[j] != flint_mats[j] * flint_mats[i]:
+            return None
+      zero_mat = nmod_mat(b_size, b_size, [0] * (b_size * b_size), p)
+      for _, f_terms in poly_terms_q:
+        f_mod = [
+            (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
+            for exp_t, q in f_terms
+        ]
+        if _eval_poly_on_flint_mats_modp(f_mod, flint_mats, b_size, p) != zero_mat:
           return None
+    else:
+      for i in range(n_vars):
+        for j in range(i + 1, n_vars):
+          if _mat_mul_modp(action_mats[i], action_mats[j], p) != _mat_mul_modp(action_mats[j], action_mats[i], p):
+            return None
 
-    for _, f_terms in poly_terms_q:
-      f_mod = [
-          (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
-          for exp_t, q in f_terms
-      ]
-      eval_m = _eval_poly_on_mats_modp(f_mod, action_mats, b_size, p)
-      if any(eval_m[r][c] != 0 for r in range(b_size) for c in range(b_size)):
-        return None
+      for _, f_terms in poly_terms_q:
+        f_mod = [
+            (exp_t, (int(q.p) * pow(int(q.q) % p, p - 2, p)) % p)
+            for exp_t, q in f_terms
+        ]
+        eval_m = _eval_poly_on_mats_modp(f_mod, action_mats, b_size, p)
+        if any(eval_m[r][c] != 0 for r in range(b_size) for c in range(b_size)):
+          return None
 
   return b_cols, action_mats
 
@@ -414,6 +474,7 @@ def build_macaulay_action_matrices(
   found_pivs0 = None
   found_mats0 = None
   found_hull = None
+  struct_cache: Dict = {}
 
   for deg in range(d_start, d_limit + 1):
     trial_hulls = []
@@ -425,7 +486,7 @@ def build_macaulay_action_matrices(
 
     for h_eq in trial_hulls:
       monoms, col_of, piv_cols, free_cols, piv_row_map = _macaulay_rref_modp(
-          poly_terms_q, n_vars, deg, p0, hull_eqs=h_eq
+          poly_terms_q, n_vars, deg, p0, hull_eqs=h_eq, struct_cache=struct_cache
       )
       const_col = col_of[(0,) * n_vars]
       if const_col not in free_cols:
@@ -474,7 +535,7 @@ def build_macaulay_action_matrices(
   p_idx = 1
 
   def _mats_at_prime(p: int):
-    ms, co, pv, fr, prm = _macaulay_rref_modp(poly_terms_q, n_vars, found_deg, p, hull_eqs=found_hull)
+    ms, co, pv, fr, prm = _macaulay_rref_modp(poly_terms_q, n_vars, found_deg, p, hull_eqs=found_hull, struct_cache=struct_cache)
     if pv != found_pivs0:
       return None
     ext = _extract_action_matrices_modp(

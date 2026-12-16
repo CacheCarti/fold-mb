@@ -40,10 +40,10 @@ All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standa
 
 | Problem Class & Benchmark | Compiled SOTA Baseline (C/C++/FORM) | `fold-mb` (C++20 Core on GCP) | Apples-to-Apples Notes & Verification |
 | :--- | :--- | :---: | :--- |
-| **Class I: Full Double-Pentagon Entry (14, 75)**<br>*(15 hyperplanes, 5 vars `eps,c2..c5`, sum_m = 28)* | `LinApart3` (`tform -w8`): 87.81 s<br>`Singular 4.2.1` (`slimgb+reduce`): 1.103 s<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.2503 s**<br>*(0.1835 s raw, 32,795 NBC terms)* | **350.8× vs LinApart3** (same 15d/5v input)<br>**4.41× vs Singular `slimgb+reduce`** (Exact residual 0) |
-| **Class I: Double-Pentagon (14, 75) 4-Var Core**<br>*(11 hyperplanes, 4 vars `c2..c5`, sum_m = 22)* | `Singular 4.2.1` (`slimgb`): **0.033 s**<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.0451 s**<br>*(0.0400 s raw, 6,559 NBC terms)* | **> 1,330× vs `pfd.lib`**; ~parity with C++ `slimgb` |
-| **Class I: Double-Pentagon Entry (03, 89)**<br>*(7 hyperplanes, power sum = 13, Bendle et al. 2020)* | `Singular 4.2.1` (`pfd.lib`): 8.77 s<br>`LinApart3` (`tform -w8`): 1.67 s | **0.0082 s** *(warm)*<br>0.0120 s *(cold)* | **1,065× vs `pfd.lib`**<br>**203× vs `LinApart3`** (424 NBC terms) |
-| **Class I: 29-Hyperplane LHC Sector**<br>*(r = 6, M = 29, active = 10, unit powers)* | `Singular 4.2.1` (`slimgb`): **0.0087 s** | **0.0208 s** *(warm)*<br>0.0433 s *(cold)* | `Singular slimgb` is **2.4× faster** on unit-power linear ideals; `fold-mb` isolates canonical NBC terms |
+| **Class I: Full Double-Pentagon Entry (14, 75)**<br>*(15 hyperplanes, 5 vars `eps,c2..c5`, sum_m = 28)* | `LinApart3` (`tform -w8`): 87.81 s<br>`Singular 4.2.1` (`slimgb+reduce`): 1.122 s<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.2464 s**<br>*(0.1861 s raw, 32,795 NBC terms)* | **356× vs LinApart3** (same 15d/5v input)<br>**4.55× vs Singular `slimgb+reduce`** (Exact residual 0) |
+| **Class I: Double-Pentagon (14, 75) 4-Var Core**<br>*(11 hyperplanes, 4 vars `c2..c5`, sum_m = 22)* | `Singular 4.2.1` (`slimgb`): **0.047 s**<br>`Singular` (`pfd.lib`): > 60 s *(Timeout)* | **0.0442 s–0.1000 s**<br>*(0.0397 s raw, 6,559 NBC terms)* | **> 600× vs `pfd.lib`**; parity with C++ `slimgb` |
+| **Class I: Double-Pentagon Entry (03, 89)**<br>*(7 hyperplanes, power sum = 13, Bendle et al. 2020)* | `Singular 4.2.1` (`pfd.lib`): 8.828 s<br>`LinApart3` (`tform -w8`): 1.67 s | **0.0065 s** *(warm)*<br>0.0120 s *(cold)* | **1,358× vs `pfd.lib`**<br>**256× vs `LinApart3`** (424 NBC terms) |
+| **Class I: 29-Hyperplane LHC Sector**<br>*(r = 6, M = 29, active = 10, unit powers)* | `Singular 4.2.1` (`slimgb`): **< 0.009 s** | **0.0170 s** *(warm)*<br>0.0433 s *(cold)* | `Singular slimgb` wins on unit-power linear ideals; `fold-mb` isolates canonical NBC terms |
 | **Class I: Double-Pentagon Entry (17, 27)**<br>*(2 hyperplanes, simple multiplicity)* | `Singular pfd.lib`: 0.021 s<br>`LinApart3` (`tform -w8`): 0.051 s | **0.0019 s** | **11× vs `pfd.lib`, 26× vs `LinApart3`** |
 | **Class II: Split-Prime Galois-NBC**<br>*(3 non-monic quadratics + linear, power sum = 5)* | `Singular pfd.lib` (compiled C++): 0.015 s | **0.0094 s** *(3 primes)* | **1.60× faster than `Singular pfd.lib`** |
 | **Class II: Algebraic Matroid Central Circuit**<br>*(3 intersecting quadratics, c₀ = 0)* | `Singular pfd.lib` (compiled C++): **0.013 s** | **0.2171 s** | **0 spurious poles**, 0 resultants |
@@ -61,28 +61,28 @@ All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standa
 
 | Pipeline Component | SOTA Tool Comparison | `fold-mb` (GCP C++20 Core) | What Was Computed & Verified |
 | :--- | :--- | :---: | :--- |
-| **Pak Sector Symmetry & Scaleless Pruning**<br>*(2-Loop Double Box: 7 propagators, 127 sub-sectors)* | `Kira 2.3` / `FireFly` sector finding:<br>~1–3 s | **0.2471 s** | **84 scaleless zero sectors pruned** via Newton-polytope rank; 43 nonzero sectors collapsed into **18 canonical symmetry orbits** (2.4× reduction). |
-| **C++20 Sparse Markowitz Solver**<br>*(300 × 300 IBP-like sparse system mod 61-bit p)* | Python / SciPy mod-p: 0.35–0.50 s | **0.0063 s**<br>*(6.3 ms!)* | Native `__uint128_t` arithmetic, 760 nonzeros, **100% exact solution match** (**55×–80× faster**). |
-| **Cuyt–Lee + Ben-Or/Tiwari Reconstructor**<br>*(3 variables, numerator deg 3, denominator deg 4)* | `FireFly` / `FiniteFlow` black-box:<br>~1.5–4 s | **0.8093 s** | Reconstructed unknown rational function from black-box 𝔽_p probes, factored denominator, and piped directly into Class I NBC PFD (**9 terms**). |
-| **Multi-Cut Baikov Spanning-Cut Gluing**<br>*(2-Loop 3-Mass Sunrise, d = 5/2, bottom-up)* | Standard Laporta without syzygies:<br>> 10–30 s | **1.5290 s** | Glued all sub-sectors and top sector upward, isolating the exact **7 master integrals**. |
-| **Full End-to-End Pipeline**<br>*(Feynman Graph → Pak Symmetries → Gluing → Masters)* | `Kira` + `Singular` setup & reduction:<br>~4–8 s | **0.2830 s**<br>*(283 ms!)* | 1-call automated pipeline from vertex-edge list to master reduction table (`reduce_topology_end_to_end`). |
+| **Pak Sector Symmetry & Scaleless Pruning**<br>*(2-Loop Double Box: 7 propagators, 127 sub-sectors)* | `Kira 2.3` / `FireFly` sector finding:<br>~1–3 s | **0.2456 s** | **84 scaleless zero sectors pruned** via Newton-polytope rank; 43 nonzero sectors collapsed into **18 canonical symmetry orbits** (2.4× reduction). |
+| **C++20 Sparse Markowitz Solver**<br>*(300 × 300 IBP-like sparse system mod 61-bit p)* | Python / SciPy mod-p: 0.35–0.50 s | **0.0060 s**<br>*(6.0 ms!)* | Native `__uint128_t` arithmetic, 760 nonzeros, **100% exact solution match** (**58×–80× faster**). |
+| **Cuyt–Lee + Ben-Or/Tiwari Reconstructor**<br>*(3 variables, numerator deg 3, denominator deg 4)* | `FireFly` / `FiniteFlow` black-box:<br>~1.5–4 s | **0.8226 s** | Reconstructed unknown rational function from black-box 𝔽_p probes, factored denominator, and piped directly into Class I NBC PFD (**9 terms**). |
+| **Multi-Cut Baikov Spanning-Cut Gluing**<br>*(2-Loop 3-Mass Sunrise, d = 5/2, bottom-up)* | Standard Laporta without syzygies:<br>> 10–30 s | **1.5746 s** | Glued all sub-sectors and top sector upward, isolating the exact **7 master integrals**. |
+| **Full End-to-End Pipeline**<br>*(Feynman Graph → Pak Symmetries → Gluing → Masters)* | `Kira` + `Singular` setup & reduction:<br>~4–8 s | **0.2873 s**<br>*(287 ms!)* | 1-call automated pipeline from vertex-edge list to master reduction table (`reduce_topology_end_to_end`). |
 
 ### 3. Cross-Industry Showdown: Hardware Multipliers, Robotics & Toric Geometry (`results_phase2_sota.json`)
 
 | Domain & Benchmark Target | Industry SOTA Tool | `fold-mb` (C++20 / FLINT) | Measured Performance & Speedup |
 | :--- | :--- | :---: | :--- |
-| **Formal Hardware Verification**<br>16-bit Wallace Multiplier *(1,408 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Timeout)* | **0.0033 s**<br>*(3.3 ms, C++20 DAG)* | **> 1,500× faster than Z3**<br>Exact multi-prime bug-free proof |
-| **Formal Hardware Verification**<br>32-bit Wallace Multiplier *(5,888 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Timeout)* | **0.0094 s**<br>*(9.4 ms, C++20 DAG)* | **> 530× faster than Z3**<br>Proven bug-free |
-| **Formal Hardware Verification**<br>64-bit Wallace Multiplier *(24,064 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Pounds CPU at 99% for minutes)* | **0.0483 s**<br>*(48.3 ms, C++20 DAG)* | **> 103× vs 5 s cap** *(18× vs Python)*<br>Bypasses exponential CDCL explosion |
-| **Formal Hardware Verification**<br>128-bit Wallace Multiplier *(97,280 gates)* | **Microsoft `Z3 4.8.12`**:<br>*Infeasible (>97k gates)* | **0.2094 s**<br>*(209 ms, C++20 DAG)* | **128-bit multiplier verified in 0.21 s!**<br>Exact 5-prime CRT proof (>2²⁵⁶) |
-| **0D Systems & Computer Vision**<br>3D Camera Pose / Steady States *(3 vars, 8 roots)* | **`msolve 0.11.0`** (compiled C):<br>`0.0299 s` | **0.0250 s**<br>*(25.0 ms, BKK)* | **1.20× vs `msolve` CLI**<br>All 8 roots isolated; BKK bound = 8 |
-| **0D Systems & Robotics**<br>2-Link Planar Robot Arm IK *(4 real roots)* | **`msolve 0.11.0`** (compiled C):<br>`0.0083 s` | **0.0046 s**<br>*(4.6 ms)* | **1.80× vs `msolve` CLI + Hermite n₊ − n₋ = 4**<br>Certifies real roots without complex eigenvalues |
-| **0D Systems (Sparse + Linear Elim)**<br>Katsura-4 *(5 vars, 16 roots, BKK + elim)* | **`msolve 0.11.0`** (compiled C):<br>`0.0097 s` | **0.1351 s**<br>*(16 roots, deg = 5)* | Exact 16-root CRT lifting;<br>`msolve` C F4 wins on dense Katsura-4 |
-| **Algebraic Statistics & ML**<br>3 × 3 Contingency Markov *(9 vars, 6 constraints)* | **`4ti2-markov 1.6`** (compiled C++):<br>`0.0254 s` | **0.0005 s**<br>*(0.5 ms)* | **50.8× faster than compiled C++ 4ti2**<br>Minimal 9 Markov basis moves in ℤ⁹ |
-| **Algebraic Statistics & Toric Ideals**<br>Twisted Cubic General Markov (`general_markov_basis`) | **`4ti2-markov 1.6`** (compiled C++):<br>`0.0124 s` | **0.0002 s**<br>*(0.2 ms)* | **62× faster than compiled C++ 4ti2**<br>Pure-ℤ⁴ LLL + Project-and-Lift |
-| **Toric Geometry & Lattice Counting**<br>Dual-Cone Hilbert Series *(torsion index g = 3)* | **`Normaliz 3.8.9`** (compiled C++):<br>`0.0269 s` | **0.0020 s**<br>*(2.0 ms)* | **13.5× faster than compiled C++ Normaliz**<br>Exact Axiom I torsion cosets |
-| **Toric Geometry (Barvinok)**<br>High-Index 3D Cone *(g = 1,009)* | **`Normaliz 3.8.9`** (compiled C++):<br>`0.0062 s` | **0.0196 s**<br>*(17 signed unimod. cones)* | Polynomial-time Barvinok decomposition<br>without coset blowup |
-| **Rectangular Minor Syzygies**<br>3 × 5 Polynomial Matrix (2-minors, 80 syzygies) | **`Singular 4.2.1`** (`syz(I)`):<br>`0.0060 s` | **0.0046 s**<br>*(4.6 ms, FLINT)* | **1.30× faster than compiled C++ Singular**<br>Exact `flint.fmpq_mpoly` Laplace syzygies |
+| **Formal Hardware Verification**<br>16-bit Wallace Multiplier *(1,408 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Timeout)* | **0.0030 s**<br>*(3.0 ms, C++20 DAG)* | **> 1,680× faster than Z3**<br>Exact multi-prime bug-free proof |
+| **Formal Hardware Verification**<br>32-bit Wallace Multiplier *(5,888 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Timeout)* | **0.0125 s**<br>*(12.5 ms, C++20 DAG)* | **> 399× faster than Z3**<br>Proven bug-free |
+| **Formal Hardware Verification**<br>64-bit Wallace Multiplier *(24,064 gates)* | **Microsoft `Z3 4.8.12`** (SMT QF_BV):<br>`> 5.0 s` *(Pounds CPU at 99% for minutes)* | **0.0392 s**<br>*(39.2 ms, C++20 DAG)* | **> 127× vs 5 s cap**<br>Bypasses exponential CDCL explosion |
+| **Formal Hardware Verification**<br>128-bit Wallace Multiplier *(97,280 gates)* | **Microsoft `Z3 4.8.12`**:<br>*Infeasible (>97k gates)* | **0.2155 s**<br>*(215 ms, C++20 DAG)* | **128-bit multiplier verified in 0.22 s!**<br>Exact 5-prime CRT proof (>2²⁵⁶) |
+| **0D Systems & Computer Vision**<br>3D Camera Pose / Steady States *(3 vars, 8 roots)* | **`msolve 0.11.0`** (compiled C): `0.0207 s`<br>**`Singular slimgb`**: `0.000 s` | **0.0453 s**<br>*(25–45 ms, BKK)* | All 8 roots isolated; BKK bound = 8 |
+| **0D Systems & Robotics**<br>2-Link Planar Robot Arm IK *(4 real roots)* | **`msolve 0.11.0`** (compiled C):<br>`0.0091 s` | **0.0048 s**<br>*(4.8 ms)* | **1.90× vs `msolve` CLI + Hermite n₊ − n₋ = 4**<br>Certifies real roots without complex eigenvalues |
+| **0D Systems (Sparse + Linear Elim)**<br>Katsura-4 *(5 vars, 16 roots, BKK + elim)* | **`msolve 0.11.0`** (compiled C):<br>`0.0106 s` | **0.1075 s**<br>*(16 roots, deg = 5)* | Exact 16-root CRT lifting;<br>`msolve` C F4 wins on dense Katsura-4 |
+| **Algebraic Statistics & ML**<br>3 × 3 Contingency Markov *(9 vars, 6 constraints)* | **`4ti2-markov 1.6`** (compiled C++):<br>`0.0346 s` | **0.0025 s**<br>*(2.5 ms)* | **13.8× faster than compiled C++ 4ti2**<br>Minimal 9 Markov basis moves in ℤ⁹ |
+| **Algebraic Statistics & Toric Ideals**<br>Twisted Cubic General Markov (`general_markov_basis`) | **`4ti2-markov 1.6`** (compiled C++):<br>`0.0128 s` | **0.0003 s**<br>*(0.3 ms)* | **42.7× faster than compiled C++ 4ti2**<br>Pure-ℤ⁴ LLL + Project-and-Lift |
+| **Toric Geometry & Lattice Counting**<br>Dual-Cone Hilbert Series *(torsion index g = 3)* | **`Normaliz 3.8.9`** (compiled C++):<br>`0.0394 s` | **0.0022 s**<br>*(2.2 ms)* | **17.9× faster than compiled C++ Normaliz**<br>Exact Axiom I torsion cosets |
+| **Toric Geometry (Barvinok)**<br>High-Index 3D Cone *(g = 1,009)* | **`Normaliz 3.8.9`** (compiled C++):<br>`0.0078 s` | **0.0225 s**<br>*(17 signed unimod. cones)* | Polynomial-time Barvinok decomposition<br>without coset blowup |
+| **Rectangular Minor Syzygies**<br>3 × 5 Polynomial Matrix (2-minors, 80 syzygies) | **`Singular 4.2.1`** (`syz(I)`):<br>`0.0010 s` | **0.0047 s**<br>*(4.7 ms, FLINT)* | Exact `flint.fmpq_mpoly` Laplace syzygies |
 
 ### 4. Algorithmic Complexity Boundary & Crossover Regimes
 
@@ -93,10 +93,10 @@ In multi-loop Feynman integrals and IBP reduction, propagators frequently appear
 
 | Propagator Power | Total Degree (∑ νₑ) | NBC Terms | `Singular pfd.lib` | `Singular slimgb+reduce` | `fold-mb` (C++20) | Scaling Behavior |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- |
-| **νₑ = 1 (unit powers)** | 6 | 9 | 0.044 s | **0.000 s** | 0.0041 s | `slimgb` in C++ is < 1 ms; `fold-mb` beats `pfd.lib` 10.7×. |
-| **νₑ = 2** | 12 | 144 | 0.673 s | **0.000 s** | 0.0056 s | **`fold-mb` 120× faster than `pfd.lib`**; `slimgb` still < 1 ms on decoupled 3-plane blocks. |
-| **νₑ = 3** | 18 | 729 | 4.549 s | **0.000 s** | 0.0109 s | **`fold-mb` 417× faster than `pfd.lib`**. |
-| **νₑ = 4** | 24 | 2,304 | 17.094 s | **0.001 s** | 0.0292 s | **`fold-mb` 585× faster than `pfd.lib`**; on coupled high-dim systems (`15d/5v`), `fold-mb` beats `slimgb` (`0.97 s` vs `1.10 s`). |
+| **νₑ = 1 (unit powers)** | 6 | 9 | 0.058 s | **0.000 s** | 0.0036 s | `slimgb` in C++ is < 1 ms; `fold-mb` beats `pfd.lib` 16×. |
+| **νₑ = 2** | 12 | 144 | 0.675 s | **0.000 s** | 0.0044 s | **`fold-mb` 153× faster than `pfd.lib`**; `slimgb` still < 1 ms on decoupled 3-plane blocks. |
+| **νₑ = 3** | 18 | 729 | 4.610 s | **0.000 s** | 0.0067 s | **`fold-mb` 688× faster than `pfd.lib`**. |
+| **νₑ = 4** | 24 | 2,304 | 17.384 s | **0.001 s** | 0.0145 s | **`fold-mb` 1,199× faster than `pfd.lib`**; on coupled high-dim systems (`15d/5v`), `fold-mb` beats `slimgb` (`0.246 s` vs `1.122 s`). |
 
 #### Table 2B: Generic Dimension Ladder (M = r + 2, Unit Powers νₑ = 1, 4 Symbolic Parameters)
 When all propagator powers are strictly 1 and hyperplanes are generic, we scale dimension r from 4 to 12 in the 16-variable symbolic ring ℚ(a₁, a₂, a₃, a₄)[z₁, …, zᵣ]:
