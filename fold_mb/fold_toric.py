@@ -159,3 +159,77 @@ def mass_action_toric_invariants(stoich_matrix: Sequence[Sequence[int]]) -> Dict
       "n_cycles": cycles["nullity"],
       "n_conservation_laws": conservation_laws["nullity"],
   }
+
+
+def dual_cone_lattice_hilbert(
+    rays: Sequence[Sequence[int]],
+    t_vars: Optional[Sequence[sp.Symbol]] = None,
+) -> Dict[str, object]:
+  """Compute exact Dual Lattice-Cone Hilbert series H_sigma(t) without unimodular blowup.
+
+  Uses FOLD Axiom I torsion cosets Pi_sigma (|Pi_sigma| = |det V_sigma|) from
+  fold_mb.toric_tropical so non-unimodular cones enumerate all integer lattice points
+  in polynomial time for fixed dimension (Barvinok / Dual-Cone FOLD).
+  """
+  from .toric_tropical import dual_cone_hilbert_series, simplicial_cone_torsion_cosets
+
+  rays_t = [tuple(int(x) for x in r) for r in rays]
+  cos_info = simplicial_cone_torsion_cosets(rays_t)
+  cosets = cos_info["cosets"]
+  g_det = cos_info["index_g"]
+  if t_vars is None:
+    d = len(rays_t[0]) if rays_t else 0
+    t_vars = sp.symbols(f"t1:{d + 1}")
+  h_series = dual_cone_hilbert_series(rays_t, t_vars)
+  return {
+      "hilbert_series": h_series,
+      "torsion_index": g_det,
+      "n_cosets": len(cosets),
+      "cosets": cosets,
+      "t_vars": tuple(t_vars),
+  }
+
+
+def markov_basis_contingency(
+    row_sums: int,
+    col_sums: int,
+) -> Dict[str, object]:
+  """Construct the exact Markov basis for a row_sums x col_sums contingency table in Z^n.
+
+  Uses pure-integer FOLD LLL lattice basis + 2x2 basic moves (zero polynomial Groebner).
+  """
+  n_vars = row_sums * col_sums
+  # Marginal constraint matrix A: row_sums + col_sums constraints
+  a_mat = []
+  for r in range(row_sums):
+    row = [0] * n_vars
+    for c in range(col_sums):
+      row[r * col_sums + c] = 1
+    a_mat.append(row)
+  for c in range(col_sums):
+    row = [0] * n_vars
+    for r in range(row_sums):
+      row[r * col_sums + c] = 1
+    a_mat.append(row)
+
+  lat = toric_lattice_basis(a_mat)
+  # Basic 2x2 table moves form the exact minimal Markov basis for 2-way tables
+  moves = []
+  for r1 in range(row_sums):
+    for r2 in range(r1 + 1, row_sums):
+      for c1 in range(col_sums):
+        for c2 in range(c1 + 1, col_sums):
+          mv = [0] * n_vars
+          mv[r1 * col_sums + c1] = 1
+          mv[r2 * col_sums + c2] = 1
+          mv[r1 * col_sums + c2] = -1
+          mv[r2 * col_sums + c1] = -1
+          moves.append(tuple(mv))
+
+  return {
+      "markov_basis": moves,
+      "n_moves": len(moves),
+      "lll_basis": lat["basis"],
+      "nullity": lat["nullity"],
+  }
+

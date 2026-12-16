@@ -690,6 +690,75 @@ sparse_markowitz_peel_modp_cpp(
 }
 
 
+std::pair<bool, std::vector<uint64_t>> f2_bitpacked_solve_cpp(
+    int64_t n_cols,
+    const std::vector<std::vector<uint64_t>>& row_words_in,
+    const std::vector<uint64_t>& target_words_in
+) {
+    int64_t n_rows = static_cast<int64_t>(row_words_in.size());
+    size_t n_col_words = static_cast<size_t>((n_cols + 63) / 64);
+    size_t n_row_words = static_cast<size_t>((n_rows + 63) / 64);
+    if (n_col_words == 0) n_col_words = 1;
+    if (n_row_words == 0) n_row_words = 1;
+
+    auto highest_bit = [](const std::vector<uint64_t>& w) -> int64_t {
+        for (int64_t i = static_cast<int64_t>(w.size()) - 1; i >= 0; --i) {
+            if (w[i] != 0ULL) {
+                return i * 64 + (63 - __builtin_clzll(w[i]));
+            }
+        }
+        return -1;
+    };
+
+    std::vector<int64_t> piv_owner(n_cols + 64, -1);
+    std::vector<std::vector<uint64_t>> piv_rows;
+    std::vector<std::vector<uint64_t>> piv_combs;
+
+    for (int64_t r = 0; r < n_rows; ++r) {
+        std::vector<uint64_t> cur(n_col_words, 0ULL);
+        for (size_t j = 0; j < std::min(n_col_words, row_words_in[r].size()); ++j) {
+            cur[j] = row_words_in[r][j];
+        }
+        std::vector<uint64_t> comb(n_row_words, 0ULL);
+        comb[static_cast<size_t>(r / 64)] |= (1ULL << (r % 64));
+
+        while (true) {
+            int64_t pb = highest_bit(cur);
+            if (pb < 0) break;
+            int64_t owner = piv_owner[pb];
+            if (owner >= 0) {
+                const auto& pr = piv_rows[owner];
+                const auto& pc = piv_combs[owner];
+                for (size_t j = 0; j < n_col_words; ++j) cur[j] ^= pr[j];
+                for (size_t j = 0; j < n_row_words; ++j) comb[j] ^= pc[j];
+            } else {
+                piv_owner[pb] = static_cast<int64_t>(piv_rows.size());
+                piv_rows.push_back(std::move(cur));
+                piv_combs.push_back(std::move(comb));
+                break;
+            }
+        }
+    }
+
+    std::vector<uint64_t> t_cur(n_col_words, 0ULL);
+    for (size_t j = 0; j < std::min(n_col_words, target_words_in.size()); ++j) {
+        t_cur[j] = target_words_in[j];
+    }
+    std::vector<uint64_t> t_comb(n_row_words, 0ULL);
+
+    while (true) {
+        int64_t pb = highest_bit(t_cur);
+        if (pb < 0) return {true, t_comb};
+        int64_t owner = piv_owner[pb];
+        if (owner < 0) return {false, {}};
+        const auto& pr = piv_rows[owner];
+        const auto& pc = piv_combs[owner];
+        for (size_t j = 0; j < n_col_words; ++j) t_cur[j] ^= pr[j];
+        for (size_t j = 0; j < n_row_words; ++j) t_comb[j] ^= pc[j];
+    }
+}
+
+
 PYBIND11_MODULE(_core, m) {
     m.doc() = "FOLD C++20 Hardware-Native Core Acceleration Engine";
     m.def("mulmod_61", &mulmod_61, "Single-instruction 128-bit modular multiplication");
@@ -703,5 +772,6 @@ PYBIND11_MODULE(_core, m) {
     m.def("pass1_heap_peel_modp", &pass1_heap_peel_modp_cpp, "C++20 DAG topological max-heap Pass 1");
     m.def("pass1_heap_peel_multi_prime", &pass1_heap_peel_multi_prime_cpp, "OpenMP multi-prime Pass 1 peeling");
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");
+    m.def("f2_bitpacked_solve", &f2_bitpacked_solve_cpp, "C++20 64-bit word-packed F_2 Gaussian elimination");
 }
 

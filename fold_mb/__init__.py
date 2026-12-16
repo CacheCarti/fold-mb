@@ -80,7 +80,9 @@ from .exporters import (
     export_nbc_pfd,
 )
 from .fold_solve import (
+    bkk_root_bound,
     build_macaulay_action_matrices,
+    count_real_roots_hermite,
     fold_solve_0d,
 )
 from .fold_det import (
@@ -88,6 +90,8 @@ from .fold_det import (
     mimo_transfer_pfd,
 )
 from .fold_toric import (
+    dual_cone_lattice_hilbert,
+    markov_basis_contingency,
     mass_action_toric_invariants,
     toric_binomial_reduce,
     toric_circuits,
@@ -100,10 +104,12 @@ from .fold_bool import (
     bool_mul,
     bool_nullstellensatz_prove,
     bool_var,
+    build_multiplier_netlist,
     gate_and,
     gate_not,
     gate_or,
     gate_xor,
+    verify_arithmetic_circuit_dag,
 )
 from .linearizing_lift import (
     conic_stereographic_lift_pfd,
@@ -220,12 +226,16 @@ __all__ = [
     "export_diff_eq",
     "build_macaulay_action_matrices",
     "fold_solve_0d",
+    "count_real_roots_hermite",
+    "bkk_root_bound",
     "eagon_northcott_syzygies",
     "mimo_transfer_pfd",
     "toric_lattice_basis",
     "toric_circuits",
     "toric_binomial_reduce",
     "mass_action_toric_invariants",
+    "dual_cone_lattice_hilbert",
+    "markov_basis_contingency",
     "bool_const",
     "bool_var",
     "bool_add",
@@ -236,6 +246,8 @@ __all__ = [
     "gate_or",
     "bitpacked_f2_solve",
     "bool_nullstellensatz_prove",
+    "verify_arithmetic_circuit_dag",
+    "build_multiplier_netlist",
     "quadratic_galois_nbc_pfd",
     "quadratic_splitprime_galois_pfd",
     "kallen_landau_lift_pfd",

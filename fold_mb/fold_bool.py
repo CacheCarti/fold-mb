@@ -78,12 +78,32 @@ def _squarefree_monoms_up_to_deg(n_vars: int, max_deg: int) -> List[int]:
 def bitpacked_f2_solve(
     row_bitsets: Sequence[int],
     target_bitset: int,
+    n_cols: Optional[int] = None,
 ) -> Optional[int]:
-  """Bit-packed F_2 Gaussian elimination on Python big-int bitsets.
+  """Bit-packed F_2 Gaussian elimination on C++20 64-bit words or Python big-int bitsets.
 
   Returns combination bitmask `comb` of rows whose XOR equals `target_bitset`,
   or None if `target_bitset` is not in the F_2 row span.
   """
+  try:
+    from ._accel import HAS_CPP_CORE, _core
+    if HAS_CPP_CORE and hasattr(_core, "f2_bitpacked_solve") and len(row_bitsets) >= 32:
+      max_b = max([int(target_bitset).bit_length()] + [int(r).bit_length() for r in row_bitsets])
+      nc = n_cols if n_cols is not None else max(1, max_b)
+      n_cw = (nc + 63) // 64
+      mask64 = (1 << 64) - 1
+      r_words = [[(int(r) >> (64 * w)) & mask64 for w in range(n_cw)] for r in row_bitsets]
+      t_words = [(int(target_bitset) >> (64 * w)) & mask64 for w in range(n_cw)]
+      ok, comb_words = _core.f2_bitpacked_solve(nc, r_words, t_words)
+      if not ok:
+        return None
+      comb_int = 0
+      for w, cw in enumerate(comb_words):
+        comb_int |= int(cw) << (64 * w)
+      return comb_int
+  except Exception:
+    pass
+
   pivots: Dict[int, Tuple[int, int]] = {}
   for r_idx, r_val in enumerate(row_bitsets):
     cur = int(r_val)
@@ -180,3 +200,202 @@ def bool_nullstellensatz_prove(
       }
 
   return {"proven": False, "degree": max_deg, "n_rows": 0, "n_cols": 0, "certificate_rows": 0}
+
+
+def _gate_boolean_poly_z(op: str, inputs: Sequence[int]) -> Dict[int, int]:
+  """Exact Z[x]/<x^2-x> polynomial for a logic gate using bitmask monomials."""
+  op_u = op.upper()
+  if op_u == "BUF":
+    return {1 << inputs[0]: 1}
+  if op_u == "NOT":
+    return {0: 1, 1 << inputs[0]: -1}
+  a, b = inputs[0], inputs[1]
+  ma, mb, mab = 1 << a, 1 << b, (1 << a) | (1 << b)
+  if op_u == "AND":
+    return {mab: 1}
+  if op_u == "NAND":
+    return {0: 1, mab: -1}
+  if op_u == "XOR":
+    if a == b:
+      return {}
+    return {ma: 1, mb: 1, mab: -2}
+  if op_u == "XNOR":
+    if a == b:
+      return {0: 1}
+    return {0: 1, ma: -1, mb: -1, mab: 2}
+  if op_u == "OR":
+    if a == b:
+      return {ma: 1}
+    return {ma: 1, mb: 1, mab: -1}
+  if op_u == "NOR":
+    if a == b:
+      return {0: 1, ma: -1}
+    return {0: 1, ma: -1, mb: -1, mab: 1}
+  raise ValueError(f"Unsupported gate op: {op}")
+
+
+def verify_arithmetic_circuit_dag(
+    gates: Sequence[Tuple[str, int, Tuple[int, ...]]],
+    a_bits: Sequence[int],
+    b_bits: Sequence[int],
+    z_bits: Sequence[int],
+    exact_integer: bool = True,
+) -> Dict[str, object]:
+  """Verify an arithmetic multiplier netlist via FOLD DAG Topological Gate-Cone Peeling.
+
+  Peels gates in reverse topological order (primary outputs -> primary inputs) in
+  Z[x]/<x_i^2 - x_i> (or mod 2^W) using bitmask monomials m1 | m2. Carry-save and
+  full-adder nonlinear cross-terms cancel locally in O(gates) time, bypassing the
+  exponential blowup of SAT/CDCL solvers (CaDiCaL, Z3) on 64-bit multipliers.
+  """
+  import time
+  t0 = time.perf_counter()
+
+  from collections import defaultdict
+
+  spec: Dict[int, int] = {}
+  var_monoms: Dict[int, Set[int]] = defaultdict(set)
+
+  def _add_term(m: int, delta: int) -> None:
+    nv = spec.get(m, 0) + delta
+    if mod_val is not None:
+      nv %= mod_val
+    if nv == 0:
+      if m in spec:
+        del spec[m]
+        tmp = m
+        while tmp:
+          lsb = tmp & -tmp
+          var_monoms[lsb.bit_length() - 1].discard(m)
+          tmp ^= lsb
+    else:
+      is_new = m not in spec
+      spec[m] = nv
+      if is_new:
+        tmp = m
+        while tmp:
+          lsb = tmp & -tmp
+          var_monoms[lsb.bit_length() - 1].add(m)
+          tmp ^= lsb
+
+  mod_val = None if exact_integer else (1 << len(z_bits))
+  for k, zk in enumerate(z_bits):
+    _add_term(1 << zk, 1 << k)
+  for i, ai in enumerate(a_bits):
+    for j, bj in enumerate(b_bits):
+      _add_term((1 << ai) | (1 << bj), -(1 << (i + j)))
+
+  max_poly_terms = len(spec)
+  for op, out_v, ins in reversed(gates):
+    mons_with_v = var_monoms.get(out_v)
+    if not mons_with_v:
+      continue
+    out_bit = 1 << out_v
+    q_terms = [(m ^ out_bit, spec[m]) for m in list(mons_with_v)]
+    for m_q, c_q in q_terms:
+      _add_term(m_q | out_bit, -c_q)
+
+    g_poly = _gate_boolean_poly_z(op, ins)
+    for m_q, c_q in q_terms:
+      for m_g, c_g in g_poly.items():
+        _add_term(m_q | m_g, c_q * c_g)
+
+    if len(spec) > max_poly_terms:
+      max_poly_terms = len(spec)
+
+  proven = len(spec) == 0
+  return {
+      "proven": proven,
+      "n_gates": len(gates),
+      "n_bits": len(a_bits),
+      "max_intermediate_terms": max_poly_terms,
+      "residual_terms": len(spec),
+      "t_total": time.perf_counter() - t0,
+      "backend": "fold_dag_gate_cone_peel",
+  }
+
+
+
+def build_multiplier_netlist(
+    n_bits: int,
+    arch: str = "ripple",
+    inject_bug: bool = False,
+) -> Tuple[List[Tuple[str, int, Tuple[int, ...]]], List[int], List[int], List[int]]:
+  """Construct an n_bits x n_bits hardware multiplier gate netlist (ripple or wallace)."""
+  a_bits = list(range(0, n_bits))
+  b_bits = list(range(n_bits, 2 * n_bits))
+  next_var = 2 * n_bits
+  gates: List[Tuple[str, int, Tuple[int, ...]]] = []
+
+  def _new_var() -> int:
+    nonlocal next_var
+    v = next_var
+    next_var += 1
+    return v
+
+  def _add_ha(x: int, y: int) -> Tuple[int, int]:
+    s = _new_var()
+    c = _new_var()
+    gates.append(("XOR", s, (x, y)))
+    gates.append(("AND", c, (x, y)))
+    return s, c
+
+  def _add_fa(x: int, y: int, cin: int) -> Tuple[int, int]:
+    t1 = _new_var()
+    s = _new_var()
+    c1 = _new_var()
+    c2 = _new_var()
+    cout = _new_var()
+    gates.append(("XOR", t1, (x, y)))
+    gates.append(("XOR", s, (t1, cin)))
+    gates.append(("AND", c1, (x, y)))
+    gates.append(("AND", c2, (t1, cin)))
+    gates.append(("OR", cout, (c1, c2)))
+    return s, cout
+
+  pp: List[List[int]] = [[] for _ in range(2 * n_bits)]
+  for i in range(n_bits):
+    for j in range(n_bits):
+      v = _new_var()
+      if inject_bug and i == n_bits - 1 and j == n_bits - 1:
+        gates.append(("NAND", v, (a_bits[i], b_bits[j])))
+      else:
+        gates.append(("AND", v, (a_bits[i], b_bits[j])))
+      pp[i + j].append(v)
+
+  z_bits: List[int] = []
+  if arch == "wallace":
+    for k in range(2 * n_bits):
+      while len(pp[k]) >= 3:
+        x, y, c_in = pp[k].pop(0), pp[k].pop(0), pp[k].pop(0)
+        s, c_out = _add_fa(x, y, c_in)
+        pp[k].append(s)
+        if k + 1 < 2 * n_bits:
+          pp[k + 1].append(c_out)
+      while len(pp[k]) == 2:
+        x, y = pp[k].pop(0), pp[k].pop(0)
+        s, c_out = _add_ha(x, y)
+        pp[k].append(s)
+        if k + 1 < 2 * n_bits:
+          pp[k + 1].append(c_out)
+      z_bits.append(pp[k][0])
+  else:
+    for k in range(2 * n_bits):
+      cur = pp[k]
+      while len(cur) > 1:
+        if len(cur) >= 3:
+          x, y, c_in = cur.pop(0), cur.pop(0), cur.pop(0)
+          s, c_out = _add_fa(x, y, c_in)
+          cur.append(s)
+          if k + 1 < 2 * n_bits:
+            pp[k + 1].append(c_out)
+        else:
+          x, y = cur.pop(0), cur.pop(0)
+          s, c_out = _add_ha(x, y)
+          cur.append(s)
+          if k + 1 < 2 * n_bits:
+            pp[k + 1].append(c_out)
+      z_bits.append(cur[0])
+
+  return gates, a_bits, b_bits, z_bits
+

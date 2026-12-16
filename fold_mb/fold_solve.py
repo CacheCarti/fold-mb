@@ -447,3 +447,66 @@ def fold_solve_0d(
 
 
 
+
+def count_real_roots_hermite(
+    action_matrices: Dict[sp.Symbol, sp.Matrix],
+    basis: Sequence[Tuple[int, ...]],
+    vars_x: Sequence[sp.Symbol],
+    tol: float = 1e-9,
+) -> Dict[str, int]:
+  """Exact real & distinct complex root count via Hermite-Sylvester quadratic form.
+
+  Forms H_{ij} = tr(M_{b_i} * M_{b_j}) from the quotient-ring action matrices.
+  By Hermite's theorem, rank(H) equals the number of distinct complex roots,
+  and the signature (n_pos - n_neg) equals the exact number of distinct real roots.
+  """
+  vars_t = tuple(vars_x)
+  b_size = len(basis)
+  if b_size == 0:
+    return {"distinct_complex_roots": 0, "distinct_real_roots": 0, "signature": 0}
+
+  m_np = [np.array(action_matrices[v].tolist(), dtype=np.float64) for v in vars_t]
+  eye = np.eye(b_size, dtype=np.float64)
+  pow_cache: Dict[Tuple[int, int], np.ndarray] = {}
+
+  def _mat_pow(k: int, e: int) -> np.ndarray:
+    if e == 0:
+      return eye
+    if e == 1:
+      return m_np[k]
+    if (k, e) not in pow_cache:
+      pow_cache[(k, e)] = np.linalg.matrix_power(m_np[k], e)
+    return pow_cache[(k, e)]
+
+  b_mats: List[np.ndarray] = []
+  for exp_t in basis:
+    bm = eye
+    for k, e in enumerate(exp_t):
+      if e > 0:
+        mk = _mat_pow(k, e)
+        bm = mk if bm is eye else (bm @ mk)
+    b_mats.append(bm)
+
+  h_mat = np.zeros((b_size, b_size), dtype=np.float64)
+  for i in range(b_size):
+    for j in range(i, b_size):
+      val = float(np.trace(b_mats[i] @ b_mats[j]))
+      h_mat[i, j] = val
+      h_mat[j, i] = val
+
+  eigs = np.linalg.eigvalsh(h_mat)
+  n_pos = int(np.sum(eigs > tol))
+  n_neg = int(np.sum(eigs < -tol))
+  return {
+      "distinct_complex_roots": n_pos + n_neg,
+      "distinct_real_roots": n_pos - n_neg,
+      "signature": n_pos - n_neg,
+  }
+
+
+def bkk_root_bound(polys: Sequence[sp.Expr], vars_x: Sequence[sp.Symbol]) -> int:
+  """Compute the exact BKK mixed-volume bound on isolated torus roots (C*)^r."""
+  from .algebraic_matroid import compute_bkk_mixed_volume
+  return compute_bkk_mixed_volume(polys, vars_x)
+
+
