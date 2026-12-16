@@ -3,7 +3,6 @@
 [![PyPI version](https://img.shields.io/pypi/v/fold-mb.svg?color=blue)](https://pypi.org/project/fold-mb/)
 [![Python](https://img.shields.io/pypi/pyversions/fold-mb.svg)](https://pypi.org/project/fold-mb/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18021021.svg)](https://doi.org/10.5281/zenodo.18021021)
 
 **Unified Gröbner-Free Reduction across Physics, Formal Verification, Robotics, and Algebraic Statistics via Finite Orbit-Lattice Decomposition (FOLD)**
 
