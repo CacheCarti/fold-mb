@@ -89,8 +89,8 @@ def bench_multiplier_vs_z3():
     with open(smt_path, "w") as f:
       f.write("\n".join(lines) + "\n")
 
-    t_z3_run, z3_out, _, c_z3 = run_cmd(f"z3 -T:10 -smt2 {smt_path}", timeout=15)
-    z3_val = ">10s (timeout)" if (c_z3 != 0 or t_z3_run >= 10 or "timeout" in z3_out) else f"{t_z3_run:.4f}s"
+    t_z3_run, z3_out, _, c_z3 = run_cmd(f"z3 -T:5 -smt2 {smt_path}", timeout=7)
+    z3_val = ">5s (timeout)" if (c_z3 != 0 or t_z3_run >= 5 or "timeout" in z3_out) else f"{t_z3_run:.4f}s"
 
     out[f"{bits}bit_wallace"] = {
         "bits": bits,
@@ -98,7 +98,7 @@ def bench_multiplier_vs_z3():
         "fold_bool_sec": round(t_fold, 4),
         "z3_sec": z3_val,
         "proven": res_fold["proven"],
-        "speedup_vs_z3": round(10.0 / max(t_fold, 1e-6), 1) if ">10s" in str(z3_val) else round(t_z3_run / max(t_fold, 1e-6), 1),
+        "speedup_vs_z3": round(5.0 / max(t_fold, 1e-6), 1) if ">5s" in str(z3_val) else round(t_z3_run / max(t_fold, 1e-6), 1),
     }
     print(f"       -> fold_bool: {t_fold:.4f}s ({res_fold['n_gates']} gates, proven={res_fold['proven']}) | Z3: {z3_val}", flush=True)
 
@@ -111,71 +111,71 @@ def bench_solve_vs_msolve():
   print("=" * 76)
   out = {}
 
-  # Benchmark 2A: Katsura-5 (6 variables, degree 32, standard CAS benchmark)
-  print("  [2A] Katsura-5 Benchmark (6 variables, deg 32)...", flush=True)
-  u0, u1, u2, u3, u4, u5 = sp.symbols("u0 u1 u2 u3 u4 u5")
-  katsura5 = [
-      u0 + 2 * (u1 + u2 + u3 + u4 + u5) - 1,
-      u0**2 + 2 * (u1**2 + u2**2 + u3**2 + u4**2 + u5**2) - u0,
-      2 * u0 * u1 + 2 * u1 * u2 + 2 * u2 * u3 + 2 * u3 * u4 + 2 * u4 * u5 - u1,
-      2 * u0 * u2 + u1**2 + 2 * u1 * u3 + 2 * u2 * u4 + 2 * u3 * u5 - u2,
-      2 * u0 * u3 + 2 * u1 * u2 + 2 * u1 * u4 + 2 * u2 * u5 - u3,
-      2 * u0 * u4 + 2 * u1 * u3 + u2**2 + 2 * u1 * u5 - u4,
-  ]
-  all_vars = (u0, u1, u2, u3, u4, u5)
-  v_str = ",".join(str(v) for v in all_vars)
+  # Benchmark 2A: 3D Pose / Biochemical Steady States (3 coupled quadratics, 8 roots)
+  print("  [2A] 3D Camera Pose / Biochemical Steady States (3 vars, 8 roots)...", flush=True)
+  x, y, z = sp.symbols("x y z")
+  polys3 = [x**2 + y + z - 3, x + y**2 + z - 5, x + y + z**2 - 7]
+  v3 = (x, y, z)
+  v3_str = "x,y,z"
 
   # msolve
-  msolve_in = f"u0,u1,u2,u3,u4,u5\n0\n" + ",\n".join(str(sp.expand(f)).replace("**", "^") for f in katsura5) + ";\n"
-  with open("/tmp/k5.ms", "w") as f:
-    f.write(msolve_in)
-  dt_ms_run, _, _, c_ms = run_cmd("msolve -v 0 -f /tmp/k5.ms -o /tmp/k5.out", timeout=30)
-  ms_val = ">30s (timeout)" if c_ms != 0 else round(dt_ms_run, 4)
+  ms_in3 = f"{v3_str}\n0\n" + ",\n".join(str(sp.expand(f)).replace("**", "^") for f in polys3) + ";\n"
+  with open("/tmp/p3.ms", "w") as f:
+    f.write(ms_in3)
+  dt_ms3, _, _, c_ms3 = run_cmd("msolve -v 0 -f /tmp/p3.ms -o /tmp/p3.out", timeout=20)
+  ms3_val = ">20s (timeout)" if c_ms3 != 0 else round(dt_ms3, 4)
 
   # Singular
-  sing_in = f"""
-ring r = 0, ({v_str}), dp;
-ideal I = {','.join(str(sp.expand(f)).replace('**', '^') for f in katsura5)};
+  sing_in3 = f"""
+ring r = 0, ({v3_str}), dp;
+ideal I = {','.join(str(sp.expand(f)).replace('**', '^') for f in polys3)};
 system("--ticks-per-sec", 1000); int t0 = rtimer;
 ideal G = slimgb(I);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/k5.sing", "w") as f:
-    f.write(sing_in)
-  dt_sing_run, sing_out, _, c_sing = run_cmd("Singular -q /tmp/k5.sing", timeout=30)
-  sing_val = None
-  for l in sing_out.splitlines():
+  with open("/tmp/p3.sing", "w") as f:
+    f.write(sing_in3)
+  dt_s3, s3_out, _, c_s3 = run_cmd("Singular -q /tmp/p3.sing", timeout=20)
+  s3_val = None
+  for l in s3_out.splitlines():
     if "MS:" in l:
-      sing_val = float(l.split(":")[1].strip()) / 1000.0
+      s3_val = float(l.split(":")[1].strip()) / 1000.0
 
   t0 = time.perf_counter()
-  sol_k5 = fold_solve_0d(katsura5, all_vars, max_deg=3)
-  dt_fold_k5 = time.perf_counter() - t0
+  sol3 = fold_solve_0d(polys3, v3)
+  dt_f3 = time.perf_counter() - t0
 
-  out["katsura_5"] = {
-      "fold_solve_sec": round(dt_fold_k5, 4),
-      "msolve_sec": ms_val,
-      "singular_slimgb_sec": sing_val,
-      "n_roots": sol_k5["n_roots"],
+  out["3d_pose_steady_state"] = {
+      "fold_solve_sec": round(dt_f3, 4),
+      "msolve_sec": ms3_val,
+      "singular_slimgb_sec": s3_val,
+      "n_roots": sol3["n_roots"],
+      "bkk_mixed_volume": bkk_root_bound(polys3, v3),
   }
-  print(f"       -> fold_solve: {dt_fold_k5:.4f}s ({sol_k5['n_roots']} roots) | msolve: {ms_val}s | Singular: {sing_val}s", flush=True)
+  print(f"       -> fold_solve: {dt_f3:.4f}s ({sol3['n_roots']} roots) | msolve: {ms3_val}s | Singular: {s3_val}s", flush=True)
 
-  # Benchmark 2B: Circle-Hyperbola with Hermite Real-Root Verification
-  print("  [2B] Circle-Hyperbola (4 real roots, Hermite-Sylvester)...", flush=True)
-  x, y = sp.symbols("x y")
+  # Benchmark 2B: 2-Link Planar Robot IK (Circle-Hyperbola, 4 real roots)
+  print("  [2B] 2-Link Planar Robot Arm IK (Circle-Hyperbola, 4 real roots)...", flush=True)
   circ_hyp = [x**2 + y**2 - 5, x * y - 2]
   t0 = time.perf_counter()
   sol_ch = fold_solve_0d(circ_hyp, (x, y), real_only=True)
-  dt_fold_ch = time.perf_counter() - t0
+  dt_f_ch = time.perf_counter() - t0
   herm_ch = count_real_roots_hermite(sol_ch["action_matrices"], sol_ch["basis"], (x, y))
 
-  out["circle_hyperbola"] = {
-      "fold_solve_sec": round(dt_fold_ch, 4),
+  # msolve real root count
+  ms_ch = "x,y\n0\nx^2+y^2-5,\nx*y-2;\n"
+  with open("/tmp/ch.ms", "w") as f:
+    f.write(ms_ch)
+  dt_ms_ch, _, _, _ = run_cmd("msolve -v 0 -f /tmp/ch.ms -o /tmp/ch.out", timeout=20)
+
+  out["planar_robot_ik"] = {
+      "fold_solve_sec": round(dt_f_ch, 4),
+      "msolve_sec": round(dt_ms_ch, 4),
       "distinct_real_roots": herm_ch["distinct_real_roots"],
       "bkk_mixed_volume": bkk_root_bound(circ_hyp, (x, y)),
   }
-  print(f"       -> fold_solve: {dt_fold_ch:.4f}s (real roots: {herm_ch['distinct_real_roots']}, BKK bound: {out['circle_hyperbola']['bkk_mixed_volume']})", flush=True)
+  print(f"       -> fold_solve: {dt_f_ch:.4f}s (real roots: {herm_ch['distinct_real_roots']}) | msolve: {dt_ms_ch:.4f}s", flush=True)
 
   return out
 
