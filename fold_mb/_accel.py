@@ -19,6 +19,8 @@ except ImportError:
     _core = None
     HAS_CPP_CORE = False
 
+BACKEND = "cpp_core" if HAS_CPP_CORE else ("numba" if HAS_NUMBA else "python")
+
 
 import numpy as np
 
