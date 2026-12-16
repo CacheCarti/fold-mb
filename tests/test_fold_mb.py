@@ -1891,3 +1891,159 @@ def test_v15_batch2_raw_wide_jit_and_hexagon_twistor():
 
 
 
+def test_phase1_pak_sector_symmetry_and_scaleless_pruning():
+  """Verify FOLD Phase 1 Pak canonicalization, scaleless pruning, and orbit mapping."""
+  from fold_mb.sector_symmetry import (
+      find_sector_symmetries,
+      is_scaleless_sector,
+      map_integral_by_symmetry,
+  )
+
+  p1, s = sp.symbols("p1 s")
+  sym_bub = find_sector_symmetries(
+      [(0, 1), (0, 1)],
+      external_momenta={0: p1, 1: -p1},
+      masses2=[0, 0],
+      kin_subs={p1**2: s},
+  )
+  assert (0,) in sym_bub["zero_sectors"]
+  assert (1,) in sym_bub["zero_sectors"]
+  assert sym_bub["unique_sectors"] == [(0, 1)]
+
+  m2 = sp.Symbol("m2")
+  sym_sun = find_sector_symmetries(
+      [(0, 1), (0, 1), (0, 1)],
+      external_momenta={0: p1, 1: -p1},
+      masses2=[m2, m2, m2],
+      kin_subs={p1**2: s},
+      min_sector_size=2,
+  )
+  assert len(sym_sun["orbits"][(0, 1)]) == 3
+  assert sym_sun["unique_sectors"] == [(0, 1), (0, 1, 2)]
+  rep, prop_map = sym_sun["symmetry_maps"][(1, 2)]
+  assert rep == (0, 1)
+  assert map_integral_by_symmetry((0, 2, 3), prop_map) == (2, 3, 0)
+
+  m1, m3 = sp.symbols("m1 m3")
+  sym_un = find_sector_symmetries(
+      [(0, 1), (0, 1), (0, 1)],
+      external_momenta={0: p1, 1: -p1},
+      masses2=[m1, m2, m3],
+      kin_subs={p1**2: s},
+      min_sector_size=2,
+  )
+  assert len(sym_un["unique_sectors"]) == 4
+
+  a1, a2 = sp.symbols("a1 a2")
+  assert is_scaleless_sector(a1 + a2, a1 * a2 * 0, (a1, a2))
+  assert not is_scaleless_sector(a1 + a2, s * a1 * a2 + (a1 + a2) * (m2 * a1), (a1, a2))
+
+
+def test_phase1_desnanot_jacobi_multicut_gluing_with_symmetry():
+  """Verify Desnanot-Jacobi + fast tuple IBP instantiation in solve_baikov_multicut_gluing."""
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products, solve_baikov_multicut_gluing
+  from fold_mb.sector_symmetry import find_sector_symmetries
+
+  z1, z2, s, m2, p1 = sp.symbols("z1 z2 s m2 p1")
+  g_bub = gram_matrix_from_scalar_products(
+      1, 1, (z1, z2), {(0, 0): z1 + m2, (0, 1): (z2 - z1 - s) / 2, (1, 1): s}
+  )
+  sym_bub = find_sector_symmetries(
+      [(0, 1), (0, 1)],
+      external_momenta={0: p1, 1: -p1},
+      masses2=[m2, m2],
+      kin_subs={p1**2: s},
+  )
+  res_rref = solve_baikov_multicut_gluing(
+      g_bub, (z1, z2), 1, (0, 1), {s: 5, m2: 1}, d_val=sp.Rational(5, 2), syzygy_method="rref"
+  )
+  res_sym = solve_baikov_multicut_gluing(
+      g_bub, (z1, z2), 1, (0, 1), {s: 5, m2: 1}, d_val=sp.Rational(5, 2),
+      syzygy_method="desnanot_jacobi", sector_symmetries=sym_bub,
+  )
+  assert set(res_sym["masters"]) == set(res_rref["masters"])
+  assert res_sym["sector_stats"][(1,)].get("mapped_from") == (0,)
+  for k, v in res_rref["reductions"].items():
+    if k in res_sym["reductions"]:
+      assert res_sym["reductions"][k] == v
+
+
+
+def test_phase1_ben_or_tiwari_and_cuyt_lee_pfd_pipe():
+  """Verify Ben-Or/Tiwari sparse poly, Cuyt-Lee rational reconstruction, and FOLD PFD pipe."""
+  from fold_mb.finite_field import PRIMES_61
+  from fold_mb.sparse_reconstruct import (
+      ben_or_tiwari_sparse_poly_modp,
+      pfd_reconstruct_rational,
+      reconstruct_rational_cuyt_lee,
+  )
+
+  p = PRIMES_61[0]
+  x, y, z = sp.symbols("x y z")
+
+  target_poly = 7 * x**4 * y + 13 * y**2 * z**3 - 5 * x * z + 11
+  def _poly_oracle(pt, pr):
+    return int(target_poly.subs({x: pt[0], y: pt[1], z: pt[2]})) % pr
+
+  rec_d = ben_or_tiwari_sparse_poly_modp(_poly_oracle, 3, 5, p)
+  assert rec_d[(4, 1, 0)] == 7
+  assert rec_d[(0, 2, 3)] == 13
+  assert rec_d[(1, 0, 1)] == (-5) % p
+  assert rec_d[(0, 0, 0)] == 11
+  assert len(rec_d) == 4
+
+  rat_true = (3 * x**2 - 5 * y + 7) / ((x + 1) * (y - 2) * (x + y + 3))
+  num_t, den_t = sp.fraction(sp.together(rat_true))
+  def _rat_oracle(pt, pr):
+    subs = {x: pt[0], y: pt[1]}
+    dv = int(den_t.subs(subs)) % pr
+    if dv == 0:
+      return None
+    nv = int(num_t.subs(subs)) % pr
+    return (nv * pow(dv, pr - 2, pr)) % pr
+
+  rec_r = reconstruct_rational_cuyt_lee(_rat_oracle, (x, y), verify=True)
+  assert sp.simplify(rec_r["expr"] - rat_true) == 0
+
+  pfd_r = pfd_reconstruct_rational(_rat_oracle, (x, y), verify=True)
+  assert pfd_r["pfd_backend"] == "class1_nbc"
+  dmap = dict(pfd_r["denoms"])
+  rebuilt = sum(
+      val / sp.Mul(*(dmap[l] ** pw for l, pw in zip(lbls, pows))) if lbls else val
+      for (lbls, pows), val in pfd_r["pfd"].items()
+  )
+  assert sp.simplify(rebuilt - rat_true) == 0
+
+
+def test_phase1_reduce_topology_end_to_end():
+  """Verify Phase 1 end-to-end Graph -> Pak Symmetry -> Desnanot-Jacobi Multi-Cut Gluing."""
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products
+  from fold_mb.sparse_reconstruct import reduce_topology_end_to_end
+
+  z1, z2, z3, z4, z5, s, m1, m2, m3, p1 = sp.symbols("z1 z2 z3 z4 z5 s m1 m2 m3 p1")
+  l1_sq = z1 + m1
+  l2_sq = z2 + m2
+  l1_l2 = sp.Rational(1, 2) * (z3 + m3 - l1_sq - l2_sq - s - 2 * z4 - 2 * z5)
+  g_sun = gram_matrix_from_scalar_products(
+      2, 1, (z1, z2, z3, z4, z5),
+      {(0, 0): l1_sq, (0, 1): l1_l2, (0, 2): z4, (1, 1): l2_sq, (1, 2): z5, (2, 2): s},
+  )
+  res = reduce_topology_end_to_end(
+      edges=[(0, 1), (0, 1), (0, 1)],
+      g_mat=g_sun,
+      z_vars=(z1, z2, z3, z4, z5),
+      n_loops=2,
+      prop_indices=(0, 1, 2),
+      external_momenta={0: p1, 1: -p1},
+      masses2=[m1, m2, m3],
+      kin_subs={p1**2: s},
+      param_subs={s: 11, m1: 2, m2: 3, m3: 5},
+      d_val=sp.Rational(5, 2),
+      min_cut_size=2,
+      max_deg=1,
+      syzygy_method="desnanot_jacobi",
+  )
+  assert len(res["unique_sectors"]) == 4
+  assert (0, 1, 2) in res["sector_masters"]
+  assert len(res["masters"]) >= 4
+

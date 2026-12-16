@@ -10,6 +10,8 @@
 #include <cmath>
 #include <complex>
 #include <algorithm>
+#include <tuple>
+#include <utility>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -442,12 +444,262 @@ std::pair<std::vector<int64_t>, std::vector<int64_t>> peel_1d_linear_modp_cpp(
 }
 
 
+std::vector<int64_t> wiedemann_krylov_sequence_cpp(
+    int64_t n,
+    const std::vector<int64_t>& row_ptr,
+    const std::vector<int64_t>& col_idx,
+    const std::vector<int64_t>& vals,
+    const std::vector<int64_t>& d1,
+    const std::vector<int64_t>& d2,
+    const std::vector<int64_t>& u_vec,
+    const std::vector<int64_t>& b_tilde,
+    int64_t seq_len,
+    int64_t p
+) {
+    std::vector<int64_t> seq(seq_len, 0);
+    std::vector<int64_t> cur = b_tilde;
+    std::vector<int64_t> dv(n, 0);
+    std::vector<int64_t> nxt(n, 0);
+
+    for (int64_t step = 0; step < seq_len; ++step) {
+        uint64_t dot_acc = 0;
+        for (int64_t i = 0; i < n; ++i) {
+            dot_acc = (dot_acc + mulmod_61(u_vec[i], cur[i], p)) % p;
+        }
+        seq[step] = static_cast<int64_t>(dot_acc);
+        if (step + 1 == seq_len) break;
+
+        for (int64_t j = 0; j < n; ++j) {
+            dv[j] = mulmod_61(d2[j], cur[j], p);
+        }
+        #pragma omp parallel for schedule(static) if (n > 500)
+        for (int64_t r = 0; r < n; ++r) {
+            int64_t start = row_ptr[r];
+            int64_t end = row_ptr[r + 1];
+            uint64_t acc = 0;
+            for (int64_t k = start; k < end; ++k) {
+                acc = (acc + mulmod_61(vals[k], dv[col_idx[k]], p)) % p;
+            }
+            nxt[r] = static_cast<int64_t>(mulmod_61(d1[r], acc, p));
+        }
+        cur.swap(nxt);
+    }
+    return seq;
+}
+
+
+std::tuple<
+    int,
+    std::vector<int64_t>,
+    std::vector<std::vector<int64_t>>,
+    std::vector<std::vector<int64_t>>,
+    std::vector<int64_t>,
+    std::vector<std::vector<int64_t>>
+>
+sparse_markowitz_peel_modp_cpp(
+    int64_t n_cols,
+    const std::vector<std::vector<int64_t>>& row_cols_in,
+    const std::vector<std::vector<int64_t>>& row_vals_in,
+    const std::vector<int64_t>& rhs_in,
+    int64_t p,
+    int64_t max_markowitz_score = 4
+) {
+    int64_t n_rows = static_cast<int64_t>(row_cols_in.size());
+    struct SparseRow {
+        std::vector<std::pair<int64_t, int64_t>> entries;
+        int64_t rhs = 0;
+        bool active = false;
+    };
+    std::vector<SparseRow> rows(n_rows);
+    std::vector<std::vector<int64_t>> col_to_rows(n_cols);
+    std::vector<int64_t> col_deg(n_cols, 0);
+
+    for (int64_t r = 0; r < n_rows; ++r) {
+        size_t m = row_cols_in[r].size();
+        std::vector<std::pair<int64_t, int64_t>> tmp;
+        tmp.reserve(m);
+        for (size_t j = 0; j < m; ++j) {
+            int64_t v = row_vals_in[r][j] % p;
+            if (v < 0) v += p;
+            if (v != 0) tmp.push_back({row_cols_in[r][j], v});
+        }
+        std::sort(tmp.begin(), tmp.end());
+        int64_t b = rhs_in[r] % p;
+        if (b < 0) b += p;
+        if (tmp.empty() && b != 0) return {-1, {}, {}, {}, {}, {}};
+        if (!tmp.empty()) {
+            rows[r].entries = std::move(tmp);
+            rows[r].rhs = b;
+            rows[r].active = true;
+            for (const auto& kv : rows[r].entries) {
+                col_to_rows[kv.first].push_back(r);
+                col_deg[kv.first]++;
+            }
+        }
+    }
+
+    struct ElimStep {
+        std::vector<std::pair<int64_t, int64_t>> norm_entries;
+        int64_t piv_col;
+        int64_t norm_rhs;
+    };
+    std::vector<ElimStep> eliminated;
+
+    while (true) {
+        int64_t best_r = -1, best_c = -1, best_score = max_markowitz_score + 1;
+        for (int64_t r = 0; r < n_rows; ++r) {
+            if (!rows[r].active) continue;
+            size_t rlen = rows[r].entries.size();
+            if (rlen == 0) {
+                if (rows[r].rhs != 0) return {-1, {}, {}, {}, {}, {}};
+                rows[r].active = false;
+                continue;
+            }
+            if (rlen == 1) {
+                best_r = r; best_c = rows[r].entries[0].first; best_score = 0;
+                break;
+            }
+            if (rlen <= 3) {
+                for (const auto& kv : rows[r].entries) {
+                    int64_t sc = static_cast<int64_t>(rlen - 1) * std::max<int64_t>(0, col_deg[kv.first] - 1);
+                    if (sc < best_score) {
+                        best_score = sc; best_r = r; best_c = kv.first;
+                    }
+                }
+            }
+        }
+        if (best_r < 0 || best_score > max_markowitz_score) break;
+
+        rows[best_r].active = false;
+        int64_t piv_val = 0;
+        for (const auto& kv : rows[best_r].entries) {
+            if (kv.first == best_c) { piv_val = kv.second; break; }
+        }
+        int64_t inv_p = invmod_61(piv_val, p);
+        int64_t norm_rhs = mulmod_61(rows[best_r].rhs, inv_p, p);
+        std::vector<std::pair<int64_t, int64_t>> norm_entries;
+        norm_entries.reserve(rows[best_r].entries.size());
+        for (const auto& kv : rows[best_r].entries) {
+            col_deg[kv.first]--;
+            norm_entries.push_back({kv.first, mulmod_61(kv.second, inv_p, p)});
+        }
+
+        std::vector<int64_t> affected = col_to_rows[best_c];
+        for (int64_t ro : affected) {
+            if (!rows[ro].active) continue;
+            auto& oe = rows[ro].entries;
+            auto it = std::lower_bound(oe.begin(), oe.end(), std::make_pair(best_c, int64_t(0)),
+                                       [](const auto& a, const auto& b){ return a.first < b.first; });
+            if (it == oe.end() || it->first != best_c) continue;
+            int64_t fac = it->second;
+            oe.erase(it);
+            col_deg[best_c]--;
+
+            std::vector<std::pair<int64_t, int64_t>> merged;
+            merged.reserve(oe.size() + norm_entries.size());
+            size_t i = 0, j = 0;
+            while (i < oe.size() && j < norm_entries.size()) {
+                if (norm_entries[j].first == best_c) { j++; continue; }
+                if (oe[i].first < norm_entries[j].first) {
+                    merged.push_back(oe[i++]);
+                } else if (norm_entries[j].first < oe[i].first) {
+                    int64_t sub_v = mulmod_61(fac, norm_entries[j].second, p);
+                    int64_t nv = (sub_v == 0) ? 0 : (p - sub_v);
+                    if (nv != 0) {
+                        merged.push_back({norm_entries[j].first, nv});
+                        col_to_rows[norm_entries[j].first].push_back(ro);
+                        col_deg[norm_entries[j].first]++;
+                    }
+                    j++;
+                } else {
+                    int64_t sub_v = mulmod_61(fac, norm_entries[j].second, p);
+                    int64_t nv = oe[i].second - sub_v;
+                    if (nv < 0) nv += p;
+                    if (nv != 0) merged.push_back({oe[i].first, nv});
+                    else col_deg[oe[i].first]--;
+                    i++; j++;
+                }
+            }
+            while (i < oe.size()) merged.push_back(oe[i++]);
+            while (j < norm_entries.size()) {
+                if (norm_entries[j].first != best_c) {
+                    int64_t sub_v = mulmod_61(fac, norm_entries[j].second, p);
+                    int64_t nv = (sub_v == 0) ? 0 : (p - sub_v);
+                    if (nv != 0) {
+                        merged.push_back({norm_entries[j].first, nv});
+                        col_to_rows[norm_entries[j].first].push_back(ro);
+                        col_deg[norm_entries[j].first]++;
+                    }
+                }
+                j++;
+            }
+            oe.swap(merged);
+            int64_t sub_b = mulmod_61(fac, norm_rhs, p);
+            int64_t nb = rows[ro].rhs - sub_b;
+            if (nb < 0) nb += p;
+            rows[ro].rhs = nb;
+            if (oe.empty() && nb != 0) return {-1, {}, {}, {}, {}, {}};
+            if (oe.empty() && nb == 0) rows[ro].active = false;
+        }
+        eliminated.push_back({std::move(norm_entries), best_c, norm_rhs});
+    }
+    std::vector<std::vector<int64_t>> rem_cols_out, rem_vals_out;
+    std::vector<int64_t> rem_rhs_out;
+    for (int64_t r = 0; r < n_rows; ++r) {
+        if (rows[r].active && (!rows[r].entries.empty() || rows[r].rhs != 0)) {
+            std::vector<int64_t> rc, rv;
+            for (const auto& kv : rows[r].entries) { rc.push_back(kv.first); rv.push_back(kv.second); }
+            rem_cols_out.push_back(std::move(rc));
+            rem_vals_out.push_back(std::move(rv));
+            rem_rhs_out.push_back(rows[r].rhs);
+        }
+    }
+
+    if (rem_cols_out.empty()) {
+        std::vector<int64_t> sol(n_cols, 0);
+        for (int64_t idx = static_cast<int64_t>(eliminated.size()) - 1; idx >= 0; --idx) {
+            const auto& st = eliminated[idx];
+            int64_t val = st.norm_rhs;
+            for (const auto& kv : st.norm_entries) {
+                if (kv.first != st.piv_col) {
+                    val -= mulmod_61(kv.second, sol[kv.first], p);
+                    if (val < 0) val += p;
+                }
+            }
+            sol[st.piv_col] = val % p;
+        }
+        return {1, sol, {}, {}, {}, {}};
+    }
+
+    std::vector<std::vector<int64_t>> elim_packed;
+    elim_packed.reserve(eliminated.size());
+    for (const auto& st : eliminated) {
+        std::vector<int64_t> rec;
+        rec.reserve(2 + 2 * st.norm_entries.size());
+        rec.push_back(st.piv_col);
+        rec.push_back(st.norm_rhs);
+        for (const auto& kv : st.norm_entries) {
+            if (kv.first != st.piv_col) {
+                rec.push_back(kv.first);
+                rec.push_back(kv.second);
+            }
+        }
+        elim_packed.push_back(std::move(rec));
+    }
+    return {0, {}, rem_cols_out, rem_vals_out, rem_rhs_out, elim_packed};
+}
+
+
 PYBIND11_MODULE(_core, m) {
     m.doc() = "FOLD C++20 Hardware-Native Core Acceleration Engine";
     m.def("mulmod_61", &mulmod_61, "Single-instruction 128-bit modular multiplication");
     m.def("invmod_61", &invmod_61, "Modular inverse via extended GCD");
     m.def("csr_matvec_modp", &csr_matvec_modp_cpp, "OpenMP CSR sparse matvec mod p");
     m.def("berlekamp_massey_modp", &berlekamp_massey_modp_cpp, "Berlekamp-Massey mod p");
+    m.def("wiedemann_krylov_sequence", &wiedemann_krylov_sequence_cpp, "C++20 Wiedemann Krylov sequence mod p");
+    m.def("sparse_markowitz_peel_modp", &sparse_markowitz_peel_modp_cpp, "C++20 Markowitz sparse solver mod p",
+          py::arg("n_cols"), py::arg("row_cols"), py::arg("row_vals"), py::arg("rhs"),
+          py::arg("p"), py::arg("max_markowitz_score") = 4);
     m.def("pass1_heap_peel_modp", &pass1_heap_peel_modp_cpp, "C++20 DAG topological max-heap Pass 1");
     m.def("pass1_heap_peel_multi_prime", &pass1_heap_peel_multi_prime_cpp, "OpenMP multi-prime Pass 1 peeling");
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");

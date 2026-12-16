@@ -1123,6 +1123,86 @@ def _lift_glued_sector_rref(eqs_glued, ordered_cols, n_in_sector, sparse="auto")
       len_match = (len(rref_v) == len(piv_cols))
 
 
+def _expr_to_exp_dict(expr, z_vars):
+  """Convert a SymPy Expr or flint.fmpq_mpoly into {exp_tuple: sp.Rational}."""
+  if hasattr(expr, "to_dict"):
+    return {
+        tuple(int(e) for e in mon): sp.Rational(int(cq.p), int(cq.q))
+        for mon, cq in expr.to_dict().items()
+        if cq != 0
+    }
+  if expr == 0:
+    return {}
+  p = sp.Poly(sp.expand(expr), *z_vars)
+  return {tuple(int(e) for e in m): sp.Rational(c) for m, c in p.terms() if c != 0}
+
+
+def _syzygy_templates_fast(phi_vec, phi_0, z_vars, cut_set):
+  """Zero-SymPy-loop tuple-dict templates for Baikov IBP instantiation."""
+  n_z = len(z_vars)
+  base_dict: Dict[Tuple[int, ...], sp.Rational] = {}
+  phi0_d = _expr_to_exp_dict(phi_0, z_vars)
+
+  q_dicts: List[List[Tuple[Tuple[int, ...], sp.Rational]]] = [[] for _ in range(n_z)]
+  r_dicts: List[List[Tuple[Tuple[int, ...], sp.Rational]]] = [[] for _ in range(n_z)]
+
+  for a in range(n_z):
+    pa_d = _expr_to_exp_dict(phi_vec[a], z_vars)
+    for exp_t, c in pa_d.items():
+      ea = exp_t[a]
+      if ea > 0:
+        e_dec = list(exp_t)
+        e_dec[a] = ea - 1
+        e_dec_t = tuple(e_dec)
+        base_dict[e_dec_t] = base_dict.get(e_dec_t, sp.Rational(0)) + ea * c
+        q_dicts[a].append((e_dec_t, c))
+      elif a not in cut_set:
+        r_dicts[a].append((exp_t, c))
+
+  return base_dict, phi0_d, q_dicts, r_dicts
+
+
+def _instantiate_baikov_ibp_fast(
+    tmpl_fast, nu_seed, gamma_val, cut_set, drop_subsectors=True
+):
+  """Instantiate one Baikov IBP equation {nu': coeff} purely via tuple arithmetic."""
+  base_dict, phi0_d, q_dicts, r_dicts = tmpl_fast
+  n_z = len(nu_seed)
+  eq: Dict[Tuple[int, ...], sp.Rational] = {}
+
+  for exp_t, c in base_dict.items():
+    if c != 0:
+      nu_t = tuple(nu_seed[j] - exp_t[j] for j in range(n_z))
+      if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
+        continue
+      eq[nu_t] = eq.get(nu_t, sp.Rational(0)) + c
+
+  if gamma_val != 0:
+    for exp_t, c in phi0_d.items():
+      if c != 0:
+        nu_t = tuple(nu_seed[j] - exp_t[j] for j in range(n_z))
+        if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
+          continue
+        eq[nu_t] = eq.get(nu_t, sp.Rational(0)) - gamma_val * c
+
+  for a in range(n_z):
+    nua = nu_seed[a]
+    if nua == 0:
+      continue
+    for exp_t, c in q_dicts[a]:
+      nu_t = tuple(nu_seed[j] - exp_t[j] for j in range(n_z))
+      if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
+        continue
+      eq[nu_t] = eq.get(nu_t, sp.Rational(0)) - nua * c
+    for exp_t, c in r_dicts[a]:
+      nu_t = tuple((nu_seed[j] + 1 if j == a else nu_seed[j] - exp_t[j]) for j in range(n_z))
+      if drop_subsectors and any(nu_t[e] <= 0 for e in cut_set):
+        continue
+      eq[nu_t] = eq.get(nu_t, sp.Rational(0)) - nua * c
+
+  return {k: v for k, v in eq.items() if v != 0}
+
+
 def solve_baikov_multicut_gluing(
     g_mat: sp.Matrix,
     z_vars: Sequence[sp.Symbol],
@@ -1136,6 +1216,8 @@ def solve_baikov_multicut_gluing(
     seeds_per_sector: Optional[Dict[Tuple[int, ...], Sequence[Tuple[int, ...]]]] = None,
     targets: Optional[Sequence[Tuple[int, ...]]] = None,
     sparse: object = "auto",
+    syzygy_method: str = "auto",
+    sector_symmetries: Optional[Dict[str, object]] = None,
 ) -> Dict[str, object]:
   """Automated Multi-Cut Spanning-Cut Gluing for full uncut Baikov IBP reduction.
 
@@ -1172,22 +1254,101 @@ def solve_baikov_multicut_gluing(
     for comb in combinations(top_sector, sz):
       sectors.append(comb)
 
+  zero_sector_set = set(sector_symmetries.get("zero_sectors", ())) if sector_symmetries else set()
+  sym_maps = sector_symmetries.get("symmetry_maps", {}) if sector_symmetries else {}
+
   global_reductions: Dict[Tuple[int, ...], Dict[Tuple[int, ...], sp.Rational]] = {}
   global_masters: List[Tuple[int, ...]] = []
   sector_masters: Dict[Tuple[int, ...], List[Tuple[int, ...]]] = {}
   sector_stats: Dict[Tuple[int, ...], Dict[str, object]] = {}
 
   for sec in sectors:
+    if sec in zero_sector_set:
+      sector_masters[sec] = []
+      sector_stats[sec] = {"n_syzygies": 0, "n_eqs": 0, "masters": [], "scaleless": True}
+      continue
+
+    # Pure-propagator fast orbit mapping if no ISPs exist (n_z == len(prop_set)) and sec != rep_sec
+    if n_z == len(prop_set) and sec in sym_maps:
+      rep_sec, prop_map = sym_maps[sec]
+      if rep_sec != sec and rep_sec in sector_masters:
+        inv_map = {v: k for k, v in prop_map.items()}
+        # If only 1 propagator lies outside sec/rep_sec, complete the full E-bijection uniquely
+        rem_rep = [idx for idx in prop_set if idx not in inv_map]
+        rem_loc = [idx for idx in prop_set if idx not in prop_map]
+        if len(rem_rep) == 1 and len(rem_loc) == 1:
+          inv_map[rem_rep[0]] = rem_loc[0]
+
+        if len(inv_map) == n_z:
+          def _map_vec(vt):
+            out_v = [0] * n_z
+            for r_idx, l_idx in inv_map.items():
+              out_v[l_idx] = vt[r_idx]
+            return tuple(out_v)
+
+          mapped_masters = [_map_vec(rep_m) for rep_m in sector_masters[rep_sec]]
+          for m_tup in mapped_masters:
+            if m_tup not in global_masters:
+              global_masters.append(m_tup)
+            global_reductions[m_tup] = {m_tup: sp.Integer(1)}
+          for nu_rep, rmap_rep in list(global_reductions.items()):
+            if _sector_of(nu_rep) == rep_sec:
+              global_reductions[_map_vec(nu_rep)] = {
+                  _map_vec(m_r): q_r for m_r, q_r in rmap_rep.items()
+              }
+          sector_masters[sec] = mapped_masters
+          sector_stats[sec] = {"n_syzygies": 0, "n_eqs": 0, "masters": mapped_masters, "mapped_from": rep_sec}
+          continue
+        else:
+          # Partial orbit mapping: only map integrals supported strictly inside rep_sec (no unmapped pinched powers)
+          if all(all(rm[j] == 0 for j in range(n_z) if j not in inv_map) for rm in sector_masters[rep_sec]):
+            mapped_masters = []
+            for rep_m in sector_masters[rep_sec]:
+              m_loc = [0] * n_z
+              for r_idx, l_idx in inv_map.items():
+                m_loc[l_idx] = rep_m[r_idx]
+              m_tup = tuple(m_loc)
+              mapped_masters.append(m_tup)
+              if m_tup not in global_masters:
+                global_masters.append(m_tup)
+              global_reductions[m_tup] = {m_tup: sp.Integer(1)}
+            for nu_rep, rmap_rep in list(global_reductions.items()):
+              if _sector_of(nu_rep) == rep_sec and all(nu_rep[j] == 0 for j in range(n_z) if j not in inv_map):
+                if all(all(m_r[j] == 0 for j in range(n_z) if j not in inv_map) for m_r in rmap_rep):
+                  nu_loc = [0] * n_z
+                  for r_idx, l_idx in inv_map.items():
+                    nu_loc[l_idx] = nu_rep[r_idx]
+                  rmap_loc = {}
+                  for m_r, q_r in rmap_rep.items():
+                    m_l = [0] * n_z
+                    for r_idx, l_idx in inv_map.items():
+                      m_l[l_idx] = m_r[r_idx]
+                    rmap_loc[tuple(m_l)] = q_r
+                  global_reductions[tuple(nu_loc)] = rmap_loc
+            sector_masters[sec] = mapped_masters
+            sector_stats[sec] = {"n_syzygies": 0, "n_eqs": 0, "masters": mapped_masters, "mapped_from": rep_sec}
+            continue
+
     sec_set = set(sec)
-    syz_res = generate_baikov_cut_syzygies(
-        g_mat, z_vars, n_loops, sec, max_deg=max_deg, param_subs=param_subs
-    )
+    use_dj = (syzygy_method == "desnanot_jacobi") or (syzygy_method == "auto" and len(sec) >= 3)
+    syz_res = None
+    if use_dj:
+      from .baikov_blueprint_c import desnanot_jacobi_cut_syzygies
+      syz_res = desnanot_jacobi_cut_syzygies(
+          g_mat, z_vars, n_loops, sec, param_subs=param_subs, verify=False, return_flint=HAS_FLINT
+      )
+      if syz_res["n_syzygies"] == 0:
+        syz_res = None
+    if syz_res is None:
+      syz_res = generate_baikov_cut_syzygies(
+          g_mat, z_vars, n_loops, sec, max_deg=max_deg, param_subs=param_subs
+      )
     if syz_res["n_syzygies"] == 0:
       sector_masters[sec] = []
       sector_stats[sec] = {"n_syzygies": 0, "n_eqs": 0, "masters": []}
       continue
 
-    tmpls = [_syzygy_templates(phi, phi0, z_vars, sec_set) for phi, phi0 in syz_res["syzygies"]]
+    tmpls = [_syzygy_templates_fast(phi, phi0, z_vars, sec_set) for phi, phi0 in syz_res["syzygies"]]
     if seeds_per_sector and sec in seeds_per_sector:
       seeds_list = [tuple(s) for s in seeds_per_sector[sec]]
     else:
@@ -1209,15 +1370,15 @@ def solve_baikov_multicut_gluing(
 
     for sd in seeds_list:
       for tmpl in tmpls:
-        raw_eq = _instantiate_baikov_ibp(
-            tmpl, z_vars, sd, gamma_val, sec_set, drop_subsectors=False
+        raw_eq = _instantiate_baikov_ibp_fast(
+            tmpl, sd, gamma_val, sec_set, drop_subsectors=False
         )
         if not raw_eq:
           continue
         glued_eq: Dict[Tuple[int, ...], sp.Rational] = {}
         for nu_t, coeff in raw_eq.items():
           nu_sec = _sector_of(nu_t)
-          if not nu_sec:
+          if not nu_sec or nu_sec in zero_sector_set:
             continue
           if nu_sec == sec:
             glued_eq[nu_t] = glued_eq.get(nu_t, sp.Rational(0)) + coeff

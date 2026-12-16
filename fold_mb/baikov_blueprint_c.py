@@ -850,7 +850,10 @@ def desnanot_jacobi_cut_syzygies(
     k_need = len(circuit_cols) - 1
     if k_need == 0:
       g_only = circuit_cols[0]
-      syzygies.append((list(psi_sub[g_only]), psi0_sub[g_only]))
+      if use_flint_mp and return_flint:
+        syzygies.append((list(psi_flint[g_only]), psi0_flint[g_only]))
+      else:
+        syzygies.append((list(psi_sub[g_only]), psi0_sub[g_only]))
       continue
 
     c_fp = [[w_fp[r][c] for r in piv_rows] for c in circuit_cols]
@@ -927,6 +930,23 @@ def desnanot_jacobi_cut_syzygies(
             raise RuntimeError(f"Desnanot-Jacobi cut divisibility failed on z_{e}.")
       if b_det is not None and not return_flint and sp.expand(sum(phi_vec[a] * db_dz[a] for a in range(n_z)) + phi_0 * b_det) != 0:
         raise RuntimeError("Desnanot-Jacobi Baikov syzygy identity failed.")
+
+  # For single-cut sectors (n_cut == 1), include exact Koszul-free z_{e0} * psi^{(p)} for pivot generators
+  if n_cut == 1:
+    e0 = cut_list[0]
+    if use_flint_mp:
+      z_e0_mp = mp_ctx.gen(e0)
+      for p_col in piv_cols:
+        p_vec_mp = [z_e0_mp * psi_flint[p_col][a] for a in range(n_z)]
+        p0_mp = z_e0_mp * psi0_flint[p_col]
+        if return_flint:
+          syzygies.append((p_vec_mp, p0_mp))
+        else:
+          syzygies.append(([_flint_mpoly_to_sympy(pm, z_vars) for pm in p_vec_mp], _flint_mpoly_to_sympy(p0_mp, z_vars)))
+    else:
+      z_e0 = z_vars[e0]
+      for p_col in piv_cols:
+        syzygies.append(([sp.expand(z_e0 * psi_sub[p_col][a]) for a in range(n_z)], sp.expand(z_e0 * psi0_sub[p_col])))
 
   return {
       "n_syzygies": len(syzygies),

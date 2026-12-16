@@ -136,6 +136,19 @@ from .toric_tropical import (
     triangulate_normal_fan_exact,
     tropical_lp_epsilon_eval,
 )
+from .sector_symmetry import (
+    canonicalize_symanzik_pak,
+    find_sector_symmetries,
+    find_sector_symmetries_from_uf,
+    is_scaleless_sector,
+    map_integral_by_symmetry,
+)
+from .sparse_reconstruct import (
+    ben_or_tiwari_sparse_poly_modp,
+    pfd_reconstruct_rational,
+    reconstruct_rational_cuyt_lee,
+    reduce_topology_end_to_end,
+)
 
 __version__ = "1.5.1"
 
@@ -246,6 +259,15 @@ __all__ = [
     "lee_pomeransky_tropical_folds",
     "triangulate_normal_fan_exact",
     "tropical_lp_epsilon_eval",
+    "is_scaleless_sector",
+    "canonicalize_symanzik_pak",
+    "find_sector_symmetries_from_uf",
+    "find_sector_symmetries",
+    "map_integral_by_symmetry",
+    "ben_or_tiwari_sparse_poly_modp",
+    "reconstruct_rational_cuyt_lee",
+    "pfd_reconstruct_rational",
+    "reduce_topology_end_to_end",
 ]
 
 

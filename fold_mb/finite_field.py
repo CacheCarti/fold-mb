@@ -1044,11 +1044,23 @@ def wiedemann_solve_modp(sparse_mat, b_vec, p, max_trials=5, seed=42):
       return [(d1[i] * av[i]) % p for i in range(n)]
 
     b_tilde = [(d1[i] * b_vec[i]) % p for i in range(n)]
-    seq = []
-    cur = list(b_tilde)
-    for _ in range(2 * n):
-      seq.append(sum(u[i] * cur[i] for i in range(n)) % p)
-      cur = _m_vec(cur)
+    seq = None
+    try:
+      from ._accel import HAS_CPP_CORE, _core
+      if HAS_CPP_CORE and hasattr(_core, "wiedemann_krylov_sequence") and n >= 32:
+        rp, ci, va = sparse_mat._ensure_csr()
+        seq = _core.wiedemann_krylov_sequence(
+            n, rp.tolist(), ci.tolist(), va.tolist(), d1, d2, u, b_tilde, 2 * n, p
+        )
+    except Exception:
+      seq = None
+
+    if seq is None:
+      seq = []
+      cur = list(b_tilde)
+      for _ in range(2 * n):
+        seq.append(sum(u[i] * cur[i] for i in range(n)) % p)
+        cur = _m_vec(cur)
 
     c_poly = berlekamp_massey_modp(seq, p)
     l_deg = len(c_poly) - 1
@@ -1244,6 +1256,61 @@ def block_lanczos_solve_modp(sparse_mat, b_vec, p, block_size=4, max_trials=4, s
 
 def sparse_markowitz_solve_modp(row_dicts, b_vec, n_cols, p):
   """Solve sparse system A x = b mod p using Markowitz pivot elimination + FLINT/Wiedemann core."""
+  try:
+    from ._accel import HAS_CPP_CORE, _core
+    if HAS_CPP_CORE and hasattr(_core, "sparse_markowitz_peel_modp") and len(row_dicts) >= 16:
+      r_cols = []
+      r_vals = []
+      rhs_clean = []
+      for rd, bi in zip(row_dicts, b_vec):
+        cs = []
+        vs = []
+        for c, v in rd.items():
+          vm = int(v) % p
+          if vm != 0:
+            cs.append(int(c))
+            vs.append(vm)
+        r_cols.append(cs)
+        r_vals.append(vs)
+        rhs_clean.append(int(bi) % p)
+      status, sol_cpp, rem_cols_list, rem_vals_list, rem_rhs, elim_packed = _core.sparse_markowitz_peel_modp(
+          n_cols, r_cols, r_vals, rhs_clean, p, 4
+      )
+      if status == -1:
+        return None
+      if status == 1:
+        return list(sol_cpp)
+      # Solve remaining compact core via Wiedemann or FLINT, then back-substitute
+      sol = [0] * n_cols
+      if rem_cols_list:
+        rem_cols = sorted({c for rc in rem_cols_list for c in rc})
+        col_map = {c: idx for idx, c in enumerate(rem_cols)}
+        n_rc = len(rem_cols)
+        core_sol = None
+        if len(rem_cols_list) == n_rc and n_rc > 250:
+          rem_dicts = [{col_map[c]: v for c, v in zip(rc, rv)} for rc, rv in zip(rem_cols_list, rem_vals_list)]
+          smat = SparseModPMatrix(len(rem_cols_list), n_rc, rem_dicts, p)
+          core_sol = wiedemann_solve_modp(smat, list(rem_rhs), p)
+        if core_sol is None:
+          a_dense = [[0] * n_rc for _ in range(len(rem_cols_list))]
+          for r_i, (rc, rv) in enumerate(zip(rem_cols_list, rem_vals_list)):
+            for c, v in zip(rc, rv):
+              a_dense[r_i][col_map[c]] = v
+          core_sol = rref_solve_modp_flint(a_dense, list(rem_rhs), p)
+          if core_sol is None:
+            return None
+        for idx, c_orig in enumerate(rem_cols):
+          sol[c_orig] = core_sol[idx]
+      for rec in reversed(elim_packed):
+        piv_c = rec[0]
+        val = rec[1]
+        for k in range(2, len(rec), 2):
+          val = (val - rec[k + 1] * sol[rec[k]]) % p
+        sol[piv_c] = val % p
+      return sol
+  except Exception:
+    pass
+
   rows = [
       ({int(c): int(v) % p for c, v in rd.items() if v % p != 0}, int(bi) % p)
       for rd, bi in zip(row_dicts, b_vec)
