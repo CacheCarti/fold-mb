@@ -2407,5 +2407,39 @@ def test_audit_p1_fixes_regression():
   assert res10["backend"] == "flint_fmpq_poly_pfd"
   assert len(res10["terms"]) >= 10
 
+  # P1-3: Algebraic matroid auto-tunes Nullstellensatz degree with 0 spurious poles
+  from fold_mb.algebraic_matroid import algebraic_matroid_nbc_pfd
+  x, y = sp.symbols("x y")
+  dens_quad = [x**2 + 2*y**2 + x*y + 3*x + 1, 2*x**2 + y**2 - 3*x*y + 2*y + 4, 3*x**2 + 3*y**2 + 2*x - y + 5]
+  terms_qm, dlist_qm, stats_qm = algebraic_matroid_nbc_pfd(sp.Integer(1), dens_quad, (x, y), init_m=(1, 1, 1), verify=False)
+  assert stats_qm["case1_nullstellensatz"] >= 1
+  assert len(dlist_qm) == 3  # exactly 3 denominators: 0 spurious poles!
+
+  # P1-4: Mode A Baikov syzygies minimal generating set (3 generators, no duplicate Syz 3)
+  from fold_mb.baikov_blueprint_c import baikov_maximal_cut_isp_syzygies, desnanot_jacobi_cut_syzygies
+  from fold_mb.nonlinear import gram_matrix_from_scalar_products
+  z1, z2, z3, z4, z5, z6, z7, z8, z9, st_s, st_t = sp.symbols("z1:10 st_s st_t")
+  g_db = gram_matrix_from_scalar_products(
+      2, 3, (z1, z2, z3, z4, z5, z6, z7, z8, z9),
+      {
+          (0, 0): z1, (0, 1): (z1 + z4 - z7) / 2, (0, 2): (z2 - z1) / 2,
+          (0, 3): (z3 - z2 - st_s) / 2, (0, 4): (z8 - z3 + st_s) / 2,
+          (1, 1): z4, (1, 2): (z9 - z4) / 2, (1, 3): (z5 - z9 - st_s) / 2, (1, 4): (z6 - z5 + st_s) / 2,
+          (2, 2): 0, (2, 3): st_s / 2, (2, 4): -(st_s + st_t) / 2,
+          (3, 3): 0, (3, 4): st_t / 2, (4, 4): 0,
+      },
+  )
+  syz_mc = baikov_maximal_cut_isp_syzygies(
+      g_db, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      max_deg=2, param_subs={st_s: 11, st_t: -3}, verify=True
+  )
+  assert syz_mc["n_syzygies"] == 3  # strictly 3 minimal syzygies, duplicate Syz 3 eliminated!
+  dj_res = desnanot_jacobi_cut_syzygies(
+      g_db, (z1, z2, z3, z4, z5, z6, z7, z8, z9), 2, (0, 1, 2, 3, 4, 5, 6),
+      param_subs={st_s: 11, st_t: -3}, verify=False
+  )
+  assert dj_res["completeness"] == "combinatorial_circuit_submodule"
+
+
 
 

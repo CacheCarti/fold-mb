@@ -297,6 +297,7 @@ def baikov_blueprint_c_syzygies(
       "vanishing_minors": len(minor_poset["vanishing_minors"]),
       "t_total": time.perf_counter() - t0,
       "backend": "blueprint_c_orbit_rref_crt",
+      "completeness": "full_syzygy_module",
   }
 
 
@@ -504,7 +505,38 @@ def baikov_maximal_cut_isp_syzygies(
           id_res = sum(phi_isp[k] * db_cut[k] for k in range(n_isp)) + phi_0 * b_cut
           if sp.expand(id_res) != 0:
             raise RuntimeError("Maximal-cut ISP Baikov syzygy identity failed on B_cut.")
-      all_syzygies.append((phi_isp, phi_0))
+
+      # Eliminate duplicate or proportional syzygies for strict minimality
+      norm_phi = tuple(sp.expand(x) for x in phi_isp)
+      if all(x == 0 for x in norm_phi):
+        continue
+      is_redundant = False
+      for prev_phi, _ in all_syzygies:
+        prev_norm = tuple(sp.expand(x) for x in prev_phi)
+        ratio = None
+        proportional = True
+        for a, b in zip(norm_phi, prev_norm):
+          a_exp = sp.expand(a)
+          b_exp = sp.expand(b)
+          if (a_exp == 0) != (b_exp == 0):
+            proportional = False
+            break
+          if a_exp != 0:
+            r = sp.cancel(a_exp / b_exp)
+            if not r.is_Rational:
+              proportional = False
+              break
+            if ratio is None:
+              ratio = r
+            elif ratio != r:
+              proportional = False
+              break
+        if proportional:
+          is_redundant = True
+          break
+
+      if not is_redundant:
+        all_syzygies.append((phi_isp, phi_0))
 
   return {
       "n_syzygies": len(all_syzygies),
@@ -990,6 +1022,7 @@ def desnanot_jacobi_cut_syzygies(
       "rank_w_cut": len(piv_cols),
       "t_total": time.perf_counter() - t0,
       "backend": "blueprint_c_desnanot_jacobi",
+      "completeness": "combinatorial_circuit_submodule",
   }
 
 

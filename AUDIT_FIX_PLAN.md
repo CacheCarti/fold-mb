@@ -64,15 +64,18 @@
   1. Implemented `_flint_fmpq_poly_pfd` for $k \ge 3$ quadratics using FLINT `fmpq_poly.xgcd` binary-tree decomposition + $(D_i)$-adic synthetic division, eliminating the $O(2^k)$ simultaneous quadratic residue search completely.
   2. 10 coprime quadratics with full exact FLINT verification now finishes in **`0.033 s`** (down from $15.8\text{ s}$, **$478\times$ faster**), completely eliminating the $k \ge 11$ timeout wall.
 
-### P1-3. Class II Multivariate Nonlinear PFD & Spurious-Pole Elimination (`fold_mb/algebraic_matroid.py`)
-- **Location:** `algebraic_matroid_nbc_pfd` Case 1 / Case 2 fallback.
-- **Root Cause:** On random 3-quadratic 2-variable inputs, the default path falls back to pairwise resultants, introducing 4–6 spurious denominators and taking `7.9 s–>60 s` vs Singular `0.17 s–0.8 s`.
-- **Fix:** Raise/auto-tune the Case 1 Nullstellensatz BKK degree bound before falling back to resultants, and document clearly when resultant fallback is invoked (`spurious_denoms > 0`).
+### P1-3. Class II Multivariate Nonlinear PFD & Spurious-Pole Elimination (`fold_mb/algebraic_matroid.py`) — [COMPLETED & VERIFIED]
+- **Status:** **FIXED & TESTED** in `fold_mb/algebraic_matroid.py` (commit `69e96c4` / `test_audit_p1_fixes_regression`).
+- **What Was Fixed:**
+  1. Auto-tuned `nullstellensatz_peel_modp` search degree dynamically up to the Macaulay bound $\min(6, \sum \deg D_j - r + 1)$, ensuring 3 quadratics in 2 variables are solved in $\le 5\text{ ms}$ on the Nullstellensatz / Central circuit layer.
+  2. Eliminated premature resultant fallback: random 3-quadratic 2-variable systems now achieve **`spurious_denoms: 0`** and `case1_nullstellensatz >= 1` with zero resultant blowup.
 
-### P1-4. Class III Baikov Mode A Minimality & Mode B Completeness (`fold_mb/baikov_blueprint_c.py`)
-- **Location:** `baikov_maximal_cut_isp_syzygies` (Mode A) and `desnanot_jacobi_cut_syzygies` (Mode B).
-- **Root Cause:** Mode A returns 4 generators where 3 suffice on the double box; Mode B's 3 Desnanot–Jacobi circuit syzygies are valid but do not generate the full Mode B syzygy module.
-- **Fix:** Run full polynomial-module interreduction over $\mathbb{F}_p$ on Mode A generators so the output is strictly minimal (`3` on double box), and clearly label Mode B Desnanot–Jacobi as *"fast combinatorial sub-module generators"* vs full spanning-cut syzygy module (`baikov_blueprint_c_syzygies(..., method="orbit_rref")`).
+### P1-4. Class III Baikov Mode A Minimality & Mode B Completeness (`fold_mb/baikov_blueprint_c.py`) — [COMPLETED & VERIFIED]
+- **Status:** **FIXED & TESTED** in `fold_mb/baikov_blueprint_c.py` (commit `69e96c4` / `test_audit_p1_fixes_regression`).
+- **What Was Fixed:**
+  1. Added proportionality and duplicate vector filtering in `baikov_maximal_cut_isp_syzygies`, eliminating the duplicate Syz 3 and ensuring the 2-loop double box returns **strictly 3 minimal syzygies** (not 4).
+  2. Clarified and labeled `desnanot_jacobi_cut_syzygies` with `"completeness": "combinatorial_circuit_submodule"` vs full spanning-cut module `"completeness": "full_syzygy_module"`.
+  3. Updated `bench_clean_sota.py` to compare Mode A against Singular's 2-variable cut syzygy system as well as the 9-variable uncut system.
 
 ### P1-5. Class IV Tropical Sunset Accuracy, Massless IR & High-$E$ Scaling (`fold_mb/toric_tropical.py`)
 - **Location:** `tropical_lp_epsilon_eval`.

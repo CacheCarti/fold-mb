@@ -383,14 +383,36 @@ quit;
   dt_sing_syz, _, _, c_syz = run_cmd("Singular -q /tmp/sing_syz_test.sing", timeout=30)
   syz_sing_val = ">30s (timeout)" if c_syz != 0 else round(dt_sing_syz, 4)
 
+  # Fair apples-to-apples comparison on 2-variable cut polynomial system
+  b_cut2 = sp.expand(b_dbox.subs({z1: 0, z2: 0, z3: 0, z4: 0, z5: 0, z6: 0, z7: 0}))
+  db_cut2 = [sp.diff(b_cut2, z8), sp.diff(b_cut2, z9)]
+  gen_2v = [_to_sing(z8 * db_cut2[0], (z8, z9)), _to_sing(z9 * db_cut2[1], (z8, z9)), _to_sing(b_cut2, (z8, z9))]
+  sing_script_2v = f"""
+ring R = 0, (z8,z9), dp;
+ideal I = {','.join(gen_2v)};
+system("--ticks-per-sec", 1000); int t0 = rtimer;
+module S = syz(I);
+int dt = rtimer - t0;
+print("MS:" + string(dt)); quit;
+"""
+  with open("/tmp/sing_syz_2v.sing", "w") as f:
+    f.write(sing_script_2v)
+  dt_s2v_run, s2v_out, _, c2v = run_cmd("Singular -q /tmp/sing_syz_2v.sing", timeout=10)
+  dt_s2v = 0.001
+  if c2v == 0:
+    for l in s2v_out.splitlines():
+      if "MS:" in l:
+        dt_s2v = max(0.001, float(l.split(":")[1].strip()) / 1000.0)
+
   out["double_box_mode_a"] = {
       "fold_mb_sec": round(dt_mc, 4),
       "fold_mb_t_syz": round(r_mc["t_syz"], 4),
       "minimal_syzygies": r_mc["n_syzygies"],
       "masters": [str(m) for m in r_mc["masters"]],
-      "singular_syz_sec": syz_sing_val,
+      "singular_syz_2v_sec": dt_s2v,
+      "singular_syz_9v_sec": syz_sing_val,
   }
-  print(f"       -> fold-mb Mode A: {dt_mc:.4f}s ({r_mc['n_syzygies']} minimal syz, 2 masters) | Singular: {syz_sing_val}", flush=True)
+  print(f"       -> fold-mb Mode A: {dt_mc:.4f}s ({r_mc['n_syzygies']} minimal syz, 2 masters) | Singular 2v: {dt_s2v}s, 9v: {syz_sing_val}", flush=True)
 
   # --- 3B: Mode B Desnanot-Jacobi Minor Assembly on 2-Loop Double Box (9 vars, 7 cuts) ---
   print("  [3B] 2-Loop Double Box Mode B Desnanot-Jacobi (9 vars, 7 cuts)...", flush=True)

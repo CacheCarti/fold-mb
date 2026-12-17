@@ -575,7 +575,12 @@ def algebraic_matroid_nbc_pfd(
 
     c_denoms = [denom_list[i] for i in circuit]
     if circuit not in c1_cache:
-      c1_cache[circuit] = nullstellensatz_peel_modp(c_denoms, vars_t, max_deg=max_rel_deg)
+      tot_cdeg = sum(
+          max(sum(m) for m, _ in sp.Poly(d, *vars_t).terms()) if not d.is_number else 0
+          for d in c_denoms
+      )
+      eff_null_deg = max(max_rel_deg, min(6, tot_cdeg - len(vars_t) + 1))
+      c1_cache[circuit] = nullstellensatz_peel_modp(c_denoms, vars_t, max_deg=eff_null_deg)
     a_pols = c1_cache[circuit]
 
     if a_pols is not None:
@@ -590,7 +595,8 @@ def algebraic_matroid_nbc_pfd(
       stats["case1_nullstellensatz"] += 1
       continue
     if circuit not in c2_cache:
-      c2_cache[circuit] = _find_central_circuit_relation(c_denoms, vars_t, max_rel_deg=max_rel_deg)
+      eff_c2_deg = max(max_rel_deg, 4)
+      c2_cache[circuit] = _find_central_circuit_relation(c_denoms, vars_t, max_rel_deg=eff_c2_deg)
     rel = c2_cache[circuit]
 
     state_sig = tuple((i, pows[i]) for i in active)
