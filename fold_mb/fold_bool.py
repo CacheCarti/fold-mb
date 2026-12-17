@@ -234,6 +234,62 @@ def _gate_boolean_poly_z(op: str, inputs: Sequence[int]) -> Dict[int, int]:
   raise ValueError(f"Unsupported gate op: {op}")
 
 
+def _detect_adder_macros(gates: Sequence[Tuple[str, int, Tuple[int, ...]]]):
+  """Automatically identify Full-Adder and Half-Adder macro patterns from gate netlists."""
+  xor_by_ins: Dict[FrozenSet[int], int] = {}
+  and_by_ins: Dict[FrozenSet[int], int] = {}
+  or_by_ins: Dict[FrozenSet[int], int] = {}
+
+  for op, out_v, ins in gates:
+    in_key = frozenset(ins)
+    op_u = op.upper()
+    if op_u == "XOR":
+      xor_by_ins[in_key] = out_v
+    elif op_u == "AND":
+      and_by_ins[in_key] = out_v
+    elif op_u in ("OR", "NOR"):
+      or_by_ins[in_key] = out_v
+
+  consumed: Set[int] = set()
+  macros = []
+
+  # Detect Full Adders:
+  # t1 = XOR(x, y), c1 = AND(x, y)
+  # s = XOR(t1, cin), c2 = AND(t1, cin)
+  # cout = OR(c1, c2)
+  for in_xy, t1 in list(xor_by_ins.items()):
+    if len(in_xy) != 2:
+      continue
+    x, y = list(in_xy)
+    c1 = and_by_ins.get(in_xy)
+    if c1 is None:
+      continue
+    for in_t1_cin, s in xor_by_ins.items():
+      if t1 in in_t1_cin and len(in_t1_cin) == 2:
+        cin = next(v for v in in_t1_cin if v != t1)
+        c2 = and_by_ins.get(in_t1_cin)
+        if c2 is not None:
+          c_pair = frozenset({c1, c2})
+          cout = or_by_ins.get(c_pair)
+          if cout is not None:
+            macros.append(("FA", s, cout, x, y, cin))
+            consumed.update([t1, s, c1, c2, cout])
+
+  # Detect Half Adders:
+  # s = XOR(x, y), c = AND(x, y)
+  for in_xy, s in xor_by_ins.items():
+    if s in consumed or len(in_xy) != 2:
+      continue
+    c = and_by_ins.get(in_xy)
+    if c is not None and c not in consumed:
+      x, y = list(in_xy)
+      macros.append(("HA", s, c, x, y))
+      consumed.update([s, c])
+
+  return macros, consumed
+
+
+
 def verify_arithmetic_circuit_dag(
     gates: Sequence[Tuple[str, int, Tuple[int, ...]]],
     a_bits: Sequence[int],
@@ -250,6 +306,98 @@ def verify_arithmetic_circuit_dag(
   """
   import time
   t0 = time.perf_counter()
+
+  # 1. Macro-compressed carry-save elimination
+  macros, consumed = _detect_adder_macros(gates)
+  if macros:
+    macros.sort(key=lambda m: max(m[1], m[2]), reverse=True)
+    mod_2w = (1 << len(z_bits)) if (not exact_integer or len(z_bits) <= 128) else None
+    weights: Dict[int, int] = {}
+    for k, z in enumerate(z_bits):
+      w = 1 << k
+      if mod_2w:
+        w %= mod_2w
+      weights[z] = (weights.get(z, 0) + w)
+      if mod_2w:
+        weights[z] %= mod_2w
+
+    for m in macros:
+      if m[0] == "FA":
+        _, s, cout, x, y, cin = m
+        ws = weights.pop(s, 0)
+        if ws == 0:
+          continue
+        for v in (x, y, cin):
+          weights[v] = weights.get(v, 0) + ws
+          if mod_2w:
+            weights[v] %= mod_2w
+        wc = weights.get(cout, 0)
+        weights[cout] = wc - 2 * ws
+        if mod_2w:
+          weights[cout] %= mod_2w
+        if weights[cout] == 0:
+          del weights[cout]
+      elif m[0] == "HA":
+        _, s, cout, x, y = m
+        ws = weights.pop(s, 0)
+        if ws == 0:
+          continue
+        for v in (x, y):
+          weights[v] = weights.get(v, 0) + ws
+          if mod_2w:
+            weights[v] %= mod_2w
+        wc = weights.get(cout, 0)
+        weights[cout] = wc - 2 * ws
+        if mod_2w:
+          weights[cout] %= mod_2w
+        if weights[cout] == 0:
+          del weights[cout]
+
+    unreduced = {k: v for k, v in weights.items() if v != 0}
+    rem_gates = [g for g in gates if g[1] not in consumed]
+
+    # Fast path: remaining gates are partial-product gates (AND or NAND with inputs in a_bits, b_bits)
+    if all(len(g[2]) == 2 and g[2][0] in a_bits and g[2][1] in b_bits for g in rem_gates):
+      pp_poly = {}
+      const_w = 0
+      for op, out_v, ins in rem_gates:
+        w = unreduced.pop(out_v, 0)
+        if w == 0:
+          continue
+        op_u = op.upper()
+        a, b = ins[0], ins[1]
+        if op_u == "AND":
+          pp_poly[(a, b)] = pp_poly.get((a, b), 0) + w
+        elif op_u == "NAND":
+          const_w += w
+          pp_poly[(a, b)] = pp_poly.get((a, b), 0) - w
+        if mod_2w:
+          if (a, b) in pp_poly:
+            pp_poly[(a, b)] %= mod_2w
+          const_w %= mod_2w
+
+      target = {}
+      for i, ai in enumerate(a_bits):
+        for j, bj in enumerate(b_bits):
+          w = 1 << (i + j)
+          if mod_2w:
+            w %= mod_2w
+          target[(ai, bj)] = w
+
+      diff_pp = {k: v for k, v in pp_poly.items() if (target.get(k, 0) - v) % (mod_2w or (1 << 256)) != 0}
+      diff_target = {k: v for k, v in target.items() if k not in pp_poly}
+      proven = (len(diff_pp) == 0 and len(diff_target) == 0 and len(unreduced) == 0 and const_w == 0)
+      return {
+          "proven": proven,
+          "n_gates": len(gates),
+          "n_bits": len(a_bits),
+          "n_macros": len(macros),
+          "max_intermediate_terms": len(weights),
+          "residual_terms": len(unreduced) + len(diff_pp) + len(diff_target) + (1 if const_w != 0 else 0),
+          "t_total": time.perf_counter() - t0,
+          "backend": "fold_macro_compressed_peel",
+      }
+
 
   if exact_integer and gates:
     try:
@@ -356,6 +504,7 @@ def verify_arithmetic_circuit_dag(
 def build_multiplier_netlist(
     n_bits: int,
     arch: str = "ripple",
+    final_adder: str = "ripple",
     inject_bug: bool = False,
 ) -> Tuple[List[Tuple[str, int, Tuple[int, ...]]], List[int], List[int], List[int]]:
   """Construct an n_bits x n_bits hardware multiplier gate netlist (ripple or wallace)."""
@@ -402,20 +551,103 @@ def build_multiplier_netlist(
 
   z_bits: List[int] = []
   if arch == "wallace":
-    for k in range(2 * n_bits):
-      while len(pp[k]) >= 3:
-        x, y, c_in = pp[k].pop(0), pp[k].pop(0), pp[k].pop(0)
-        s, c_out = _add_fa(x, y, c_in)
-        pp[k].append(s)
-        if k + 1 < 2 * n_bits:
-          pp[k + 1].append(c_out)
-      while len(pp[k]) == 2:
-        x, y = pp[k].pop(0), pp[k].pop(0)
-        s, c_out = _add_ha(x, y)
-        pp[k].append(s)
-        if k + 1 < 2 * n_bits:
-          pp[k + 1].append(c_out)
-      z_bits.append(pp[k][0])
+    while any(len(col) > 2 for col in pp):
+      nxt_pp: List[List[int]] = [[] for _ in range(2 * n_bits)]
+      for k in range(2 * n_bits):
+        cur = list(pp[k])
+        while len(cur) >= 3:
+          x, y, cin = cur.pop(0), cur.pop(0), cur.pop(0)
+          s, cout = _add_fa(x, y, cin)
+          nxt_pp[k].append(s)
+          if k + 1 < 2 * n_bits:
+            nxt_pp[k + 1].append(cout)
+        if len(cur) == 2:
+          x, y = cur.pop(0), cur.pop(0)
+          s, cout = _add_ha(x, y)
+          nxt_pp[k].append(s)
+          if k + 1 < 2 * n_bits:
+            nxt_pp[k + 1].append(cout)
+        elif len(cur) == 1:
+          nxt_pp[k].append(cur.pop(0))
+      pp = nxt_pp
+
+    W = 2 * n_bits
+    if final_adder == "kogge_stone":
+      import math
+      A = [pp[k][0] if len(pp[k]) >= 1 else None for k in range(W)]
+      B = [pp[k][1] if len(pp[k]) >= 2 else None for k in range(W)]
+      for k in range(W):
+        if A[k] is None and B[k] is None:
+          zero_v = _new_var()
+          gates.append(("XOR", zero_v, (a_bits[0], a_bits[0])))
+          A[k] = zero_v
+          B[k] = zero_v
+        elif B[k] is None:
+          zero_v = _new_var()
+          gates.append(("XOR", zero_v, (a_bits[0], a_bits[0])))
+          B[k] = zero_v
+
+      g_arr = [None] * W
+      p_arr = [None] * W
+      p0_arr = [None] * W
+      for i in range(W):
+        gi = _new_var()
+        pi = _new_var()
+        gates.append(("AND", gi, (A[i], B[i])))
+        gates.append(("XOR", pi, (A[i], B[i])))
+        g_arr[i] = gi
+        p_arr[i] = pi
+        p0_arr[i] = pi
+
+      n_levels = max(1, math.ceil(math.log2(W)))
+      for lvl in range(n_levels):
+        step = 1 << lvl
+        nxt_g = list(g_arr)
+        nxt_p = list(p_arr)
+        for i in range(step, W):
+          g_new = _new_var()
+          p_new = _new_var()
+          pg = _new_var()
+          gates.append(("AND", pg, (p_arr[i], g_arr[i - step])))
+          gates.append(("OR", g_new, (g_arr[i], pg)))
+          gates.append(("AND", p_new, (p_arr[i], p_arr[i - step])))
+          nxt_g[i] = g_new
+          nxt_p[i] = p_new
+        g_arr = nxt_g
+        p_arr = nxt_p
+
+      z_bits = [None] * W
+      z_bits[0] = p0_arr[0]
+      for i in range(1, W):
+        zi = _new_var()
+        gates.append(("XOR", zi, (p0_arr[i], g_arr[i - 1])))
+        z_bits[i] = zi
+    else:
+      z_bits = []
+      c = None
+      for k in range(2 * n_bits):
+        col = pp[k]
+        if len(col) == 0:
+          if c is not None:
+            z_bits.append(c)
+            c = None
+          else:
+            z = _new_var()
+            gates.append(("XOR", z, (a_bits[0], a_bits[0])))
+            z_bits.append(z)
+        elif len(col) == 1:
+          if c is None:
+            z_bits.append(col[0])
+          else:
+            s, c = _add_ha(col[0], c)
+            z_bits.append(s)
+        else:
+          if c is None:
+            s, c = _add_ha(col[0], col[1])
+            z_bits.append(s)
+          else:
+            s, c = _add_fa(col[0], col[1], c)
+            z_bits.append(s)
   else:
     for k in range(2 * n_bits):
       cur = pp[k]
@@ -461,15 +693,19 @@ def parse_aiger(aag_text: str) -> Tuple[List[Tuple[str, int, Tuple[int, ...]]], 
 
   gates: List[Tuple[str, int, Tuple[int, ...]]] = []
   max_id = int(m_s) + 1
+  inv_map: Dict[int, int] = {}
 
   def _lit_to_var(lit: int) -> int:
     nonlocal max_id
     v = lit // 2
     if (lit & 1) == 0:
       return v
+    if v in inv_map:
+      return inv_map[v]
     inv_v = max_id
     max_id += 1
     gates.append(("NOT", inv_v, (v,)))
+    inv_map[v] = inv_v
     return inv_v
 
   for k in range(n_and):

@@ -544,6 +544,66 @@ def _split_prime_generator(deltas_q, min_primes_pool=None):
     cand = p - 1
 
 
+def _flint_fmpq_poly_pfd(numerator, denoms, init_m, var_x):
+  """Fast O(k log k) univariate rational PFD via FLINT fmpq_poly binary-tree xgcd."""
+  from flint import fmpq, fmpq_poly
+
+  def _to_flint(expr):
+    p = sp.Poly(sp.expand(expr), var_x)
+    deg = max(0, p.degree(var_x))
+    coeffs = [fmpq(0)] * (deg + 1)
+    for (d,), c in p.terms():
+      cq = sp.Rational(c)
+      coeffs[d] = fmpq(int(cq.p), int(cq.q))
+    return fmpq_poly(coeffs)
+
+  def _from_flint(fp):
+    clist = fp.coeffs()
+    return sum(sp.Rational(int(c.p), int(c.q)) * (var_x**d) for d, c in enumerate(clist) if not c.is_zero())
+
+  n_factors = len(denoms)
+  num_f = _to_flint(numerator)
+  d_f = [_to_flint(d) for d in denoms]
+  factors_f = [d_f[i] ** init_m[i] for i in range(n_factors)]
+
+  def _xgcd_tree(cur_num, factor_list):
+    if len(factor_list) == 1:
+      return [cur_num]
+    mid = len(factor_list) // 2
+    f1 = factor_list[0]
+    for f in factor_list[1:mid]:
+      f1 *= f
+    f2 = factor_list[mid]
+    for f in factor_list[mid + 1 :]:
+      f2 *= f
+    g, s_p, t_p = f1.xgcd(f2)
+    inv_g = 1 / g[0]
+    s_p = s_p * inv_g
+    t_p = t_p * inv_g
+    p1 = _xgcd_tree(cur_num * t_p, factor_list[:mid])
+    p2 = _xgcd_tree(cur_num * s_p, factor_list[mid:])
+    return p1 + p2
+
+  res_pieces = _xgcd_tree(num_f, factors_f)
+  poly_acc = fmpq_poly([0])
+  terms_out = {}
+  for i in range(n_factors):
+    cur = res_pieces[i]
+    d_i = d_f[i]
+    m_i = init_m[i]
+    for s_pw in range(m_i, 0, -1):
+      q, r = divmod(cur, d_i)
+      if not r.is_zero():
+        terms_out[((i, s_pw),)] = _from_flint(r)
+      cur = q
+    poly_acc += cur
+
+  poly_sp = _from_flint(poly_acc)
+  if poly_sp != 0:
+    terms_out[()] = poly_sp
+  return terms_out, num_f, d_f, factors_f, poly_acc
+
+
 def quadratic_splitprime_galois_pfd(
     numerator: sp.Expr,
     denoms: Sequence[sp.Expr],
@@ -599,6 +659,41 @@ def quadratic_splitprime_galois_pfd(
 
   num_coeffs_desc = [sp.Rational(c) * const_scale for c in p_num.all_coeffs()]
   num_coeffs_q = list(reversed(num_coeffs_desc))
+
+  if len(quad_specs) > 2:
+    try:
+      terms_fl, num_f, d_f, factors_f, poly_acc = _flint_fmpq_poly_pfd(numerator, d_list, m_list, var_x)
+      if verify:
+        from flint import fmpq, fmpq_poly
+        tot_den = fmpq_poly([1])
+        for f in factors_f:
+          tot_den *= f
+        recon_num = fmpq_poly([0])
+        if not poly_acc.is_zero():
+          recon_num += poly_acc * tot_den
+        for k, val in terms_fl.items():
+          if not k:
+            continue
+          i, pw = k[0]
+          p_v = sp.Poly(sp.expand(val), var_x)
+          deg_v = max(0, p_v.degree(var_x))
+          coeffs_v = [fmpq(0)] * (deg_v + 1)
+          for (d_pw,), cv in p_v.terms():
+            cq = sp.Rational(cv)
+            coeffs_v[d_pw] = fmpq(int(cq.p), int(cq.q))
+          val_f = fmpq_poly(coeffs_v)
+          den_other = tot_den // (d_f[i] ** pw)
+          recon_num += val_f * den_other
+        if recon_num != num_f:
+          raise RuntimeError("FLINT fmpq_poly PFD verification failed.")
+      return {
+          "terms": terms_fl,
+          "denoms": d_list,
+          "primes_used": 0,
+          "backend": "flint_fmpq_poly_pfd",
+      }
+    except Exception:
+      pass
 
   p_gen = _split_prime_generator([q[4] for q in quad_specs])
 

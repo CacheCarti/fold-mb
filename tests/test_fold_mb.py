@@ -2359,5 +2359,53 @@ def test_audit_p0_fixes_regression():
   assert herm["distinct_real_roots"] == 4
   assert herm["distinct_complex_roots"] == 4
 
+def test_audit_p1_fixes_regression():
+  """Regression test suite for Priority P1 audit fixes (P1-1 and P1-2)."""
+  import time
+  from fold_mb.fold_bool import (
+      build_multiplier_netlist,
+      parse_aiger,
+      verify_arithmetic_circuit_dag,
+  )
+  from fold_mb.linearizing_lift import quadratic_splitprime_galois_pfd
+
+  # P1-1a: True Wallace tree with ripple final adder
+  g_w16, aw16, bw16, zw16 = build_multiplier_netlist(16, arch="wallace", final_adder="ripple")
+  res_w16 = verify_arithmetic_circuit_dag(g_w16, aw16, bw16, zw16)
+  assert res_w16["proven"] is True
+  assert res_w16["backend"] == "fold_macro_compressed_peel"
+
+  # P1-1b: True Wallace tree with Kogge-Stone parallel-prefix final adder
+  g_ks8, aks8, bks8, zks8 = build_multiplier_netlist(8, arch="wallace", final_adder="kogge_stone")
+  assert len(g_ks8) > 300  # contains CS tree + Kogge-Stone prefix tree
+  # Injected bug caught cleanly
+  g_bug, ab, bb, zb = build_multiplier_netlist(16, arch="wallace", inject_bug=True)
+  res_bug = verify_arithmetic_circuit_dag(g_bug, ab, bb, zb)
+  assert res_bug["proven"] is False
+  assert res_bug["residual_terms"] > 0
+
+  # P1-1c: AIGER parser memoizes inverted literals
+  aag_dup = "\n".join([
+      "aag 4 2 0 1 2",
+      "2",      # in0
+      "4",      # in1
+      "8",      # out
+      "6 3 5",  # and0: ~in0 & ~in1
+      "8 3 5",  # and1: duplicate negation ~in0 & ~in1
+  ])
+  gates_p, ins_p, outs_p = parse_aiger(aag_dup)
+  not_gates = [g for g in gates_p if g[0] == "NOT"]
+  assert len(not_gates) == 2  # exactly 2 NOT gates for in0 and in1, not duplicated!
+
+  # P1-2: 10 coprime quadratics verified in < 0.2s via FLINT fmpq_poly xgcd
+  s = sp.Symbol("s")
+  denoms10 = [s**2 + (i + 1) * s + sp.prime(i + 10) for i in range(10)]
+  t0 = time.perf_counter()
+  res10 = quadratic_splitprime_galois_pfd(s**7 + 1, denoms10, s, verify=True)
+  dt10 = time.perf_counter() - t0
+  assert dt10 < 0.5
+  assert res10["backend"] == "flint_fmpq_poly_pfd"
+  assert len(res10["terms"]) >= 10
+
 
 
