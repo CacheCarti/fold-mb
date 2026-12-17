@@ -1,0 +1,78 @@
+{
+  "wallace": {
+    "16bit": {
+      "n_bits": 16,
+      "n_gates": 1408,
+      "fold_time_sec": 0.1195,
+      "fold_proven": true,
+      "amulet_time_sec": 0.0119,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "0.1x"
+    },
+    "32bit": {
+      "n_bits": 32,
+      "n_gates": 5888,
+      "fold_time_sec": 0.0103,
+      "fold_proven": true,
+      "amulet_time_sec": 0.051,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "5.0x"
+    },
+    "64bit": {
+      "n_bits": 64,
+      "n_gates": 24064,
+      "fold_time_sec": 0.0512,
+      "fold_proven": true,
+      "amulet_time_sec": 0.2675,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "5.2x"
+    },
+    "128bit": {
+      "n_bits": 128,
+      "n_gates": 97280,
+      "fold_time_sec": 0.2158,
+      "fold_proven": true,
+      "amulet_time_sec": 1.5192,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "7.0x"
+    }
+  },
+  "ripple": {
+    "16bit": {
+      "n_bits": 16,
+      "n_gates": 1408,
+      "fold_time_sec": 0.0045,
+      "fold_proven": true,
+      "amulet_time_sec": 0.0119,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "2.6x"
+    },
+    "32bit": {
+      "n_bits": 32,
+      "n_gates": 5888,
+      "fold_time_sec": 0.0196,
+      "fold_proven": true,
+      "amulet_time_sec": 0.0512,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "2.6x"
+    },
+    "64bit": {
+      "n_bits": 64,
+      "n_gates": 24064,
+      "fold_time_sec": 0.0515,
+      "fold_proven": true,
+      "amulet_time_sec": 0.2684,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "5.2x"
+    },
+    "128bit": {
+      "n_bits": 128,
+      "n_gates": 97280,
+      "fold_time_sec": 0.2157,
+      "fold_proven": true,
+      "amulet_time_sec": 1.5017,
+      "amulet_proven": true,
+      "speedup_vs_amulet": "7.0x"
+    }
+  }
+}
