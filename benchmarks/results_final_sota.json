@@ -1,64 +1,64 @@
 {
   "tier1_linear_pfd": {
     "entry_17_027": {
-      "fold_mb_sec": 0.0019,
-      "singular_pfd_lib_sec": 0.021,
-      "linapart3_sec": 0.051,
+      "fold_mb_sec": 0.0047,
+      "singular_pfd_lib_sec": 0.002,
+      "linapart3_sec": 0.0431,
       "terms": 1
     },
     "entry_03_089": {
-      "fold_mb_cold_sec": 0.012,
-      "fold_mb_warm_sec": 0.0082,
-      "singular_pfd_lib_sec": 8.766,
-      "linapart3_sec": 1.67,
+      "fold_mb_cold_sec": 0.0165,
+      "fold_mb_warm_sec": 0.0126,
+      "singular_pfd_lib_sec": 8.817,
+      "linapart3_sec": 1.85,
       "terms": 424,
-      "speedup_vs_singular": 1065.2,
-      "speedup_vs_linapart3": 202.9
+      "speedup_vs_singular": 699.0,
+      "speedup_vs_linapart3": 146.7
     },
     "entry_14_075": {
-      "fold_mb_sec": 0.0964,
-      "fold_mb_raw_sec": 0.1627,
+      "fold_mb_sec": 0.1173,
+      "fold_mb_raw_sec": 0.0543,
       "singular_pfd_lib_sec": ">60s (timeout)",
-      "linapart3_sec": 87.81,
+      "linapart3_sec": 95.26,
       "terms": 6559,
-      "speedup_vs_linapart3": 911.0
+      "speedup_vs_linapart3": 812.1
     },
     "lhc_29_planes": {
-      "fold_mb_warm_sec": 0.0208,
-      "fold_mb_cold_sec": 0.0433,
-      "singular_slimgb_sec": 0.0087,
+      "fold_mb_warm_sec": 0.021,
+      "fold_mb_cold_sec": 0.023,
+      "singular_slimgb_sec": 0.0077,
       "terms": 34
     }
   },
   "tier2_nonlinear_pfd": {
     "phase3a_splitprime_galois": {
-      "fold_mb_sec": 0.0094,
-      "singular_pfd_lib_sec": 0.015,
+      "fold_mb_sec": 0.0093,
+      "singular_pfd_lib_sec": 0.013,
       "primes_used": 3,
       "terms": 5
     },
     "phase3b_algebraic_matroid": {
-      "fold_mb_sec": 0.2171,
-      "singular_pfd_lib_sec": 0.013,
+      "fold_mb_sec": 0.2139,
+      "singular_pfd_lib_sec": 0.007,
       "case2_peels": 1,
       "resultant_fallbacks": 0,
       "spurious_denoms": 0
     },
     "momentum_twistor_lift": {
-      "fold_mb_sec": 0.0322,
+      "fold_mb_sec": 0.0358,
       "backend": "twistor_class1_nbc",
       "terms": 2
     },
     "conic_euler_lift": {
-      "fold_mb_sec": 0.2132,
+      "fold_mb_sec": 0.2076,
       "backend": "euler_algebraic_matroid",
       "terms": 1
     }
   },
   "tier3_baikov_syzygies": {
     "double_box_mode_a": {
-      "fold_mb_sec": 0.1478,
-      "fold_mb_t_syz": 0.1414,
+      "fold_mb_sec": 0.1078,
+      "fold_mb_t_syz": 0.1013,
       "minimal_syzygies": 4,
       "masters": [
         "(1, 1, 1, 1, 1, 1, 1, -1, 0)",
@@ -67,13 +67,13 @@
       "singular_syz_sec": ">30s (timeout)"
     },
     "double_box_mode_b_desnanot_jacobi": {
-      "fold_mb_sec": 0.6392,
+      "fold_mb_sec": 0.6094,
       "minimal_syzygies": 3,
       "rank_w_cut": 7,
       "circuits": 3
     },
     "pentabox_mode_a": {
-      "fold_mb_sec": 0.3311,
+      "fold_mb_sec": 0.241,
       "minimal_syzygies": 7,
       "masters": [
         "(1, 1, 1, 1, 1, 1, 1, 1, 0, -1, 0)",
@@ -82,24 +82,24 @@
       ]
     },
     "sunrise_mode_b": {
-      "fold_mb_sec": 2.2134,
+      "fold_mb_sec": 2.1616,
       "minimal_syzygies": 29,
       "singular_syz_sec": 0.002
     }
   },
   "tier4_tropical_lp": {
     "1loop_bubble_euclidean": {
-      "tropical_fold_warm_sec": 0.0031,
-      "tropical_fold_cold_sec": 0.0082,
+      "tropical_fold_warm_sec": 0.003,
+      "tropical_fold_cold_sec": 0.0079,
       "pysecdec_sec": 33.73,
       "laurent": {
         "0": -0.970541,
         "-1": 1.0
       },
-      "speedup_vs_pysecdec_cold": 10920.3
+      "speedup_vs_pysecdec_cold": 11101.2
     },
     "1loop_bubble_minkowski": {
-      "tropical_fold_sec": 0.0352,
+      "tropical_fold_sec": 0.036,
       "laurent": {
         "0": "(0.9923753372953171+1.404963277163153j)",
         "-1": "(1.0000000000000002+2.927345865710862e-17j)"
@@ -107,7 +107,7 @@
       "cutkosky_imag_error": 3.3095500806545886e-07
     },
     "2loop_sunset": {
-      "tropical_fold_sec": 0.0303,
+      "tropical_fold_sec": 0.0373,
       "n_cones": 12,
       "laurent": {
         "-1": -1.104575,

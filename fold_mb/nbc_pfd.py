@@ -48,7 +48,7 @@ def _mul_poly_dicts(a, b, width):
     for mb, cb in b.items():
       mon = tuple(x + y for x, y in zip(ma, mb))
       out[mon] = out.get(mon, 0) + ca * cb
-  return {m: sp.expand(c) for m, c in out.items() if sp.expand(c) != 0}
+  return {m: c for m, c in out.items() if c != 0}
 
 
 def _pow_poly_dict(base, n, width):
@@ -109,7 +109,115 @@ def _numerically_zero(expr, digits=6):
   return True
 
 
-def _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z):
+def _flint_expr_pow(exprs_flint, pow_cache, i_arr, pw):
+  key = (i_arr, pw)
+  res = pow_cache.get(key)
+  if res is None:
+    res = exprs_flint[i_arr] ** pw
+    pow_cache[key] = res
+  return res
+
+
+def _get_flint_chart(arr, supp_tuple, all_params, param_names, r, num_params, const_terms_cache, chart_cache):
+  """Cached C-level FLINT chart z(U, comp_vars) for any independent support subset."""
+  cached = chart_cache.get(supp_tuple)
+  if cached is not None:
+    return cached
+
+  k_len = len(supp_tuple)
+  comp_indices = () if k_len == r else canonical_comp_indices(arr, supp_tuple)
+
+  flat_n = []
+  for i in supp_tuple:
+    flat_n.extend(arr.normals[i])
+  for j in comp_indices:
+    row = [0] * r
+    row[j] = 1
+    flat_n.extend(row)
+  n_inv = fmpz_mat(r, r, flat_n).inv()
+
+  u_names = tuple(f'_Uc_{i}' for i in range(k_len))
+  comp_names = tuple(str(arr.vars_z[j]) for j in comp_indices)
+  ctx_ch = fmpq_mpoly_ctx.get(param_names + u_names + comp_names, 'lex')
+  ch_gens = ctx_ch.gens()
+  p_gens = list(ch_gens[:num_params])
+  u_gens = ch_gens[num_params : num_params + k_len]
+  comp_gens = ch_gens[num_params + k_len : num_params + r]
+
+  c_chart = []
+  for i in supp_tuple:
+    c_terms = const_terms_cache.get(i)
+    if c_terms is None:
+      c_terms = _poly_terms(arr.consts[i], all_params)
+      const_terms_cache[i] = c_terms
+    td = {
+        tuple(monom) + (0,) * r: fmpq(p, q)
+        for monom, (p, q) in c_terms.items()
+    }
+    c_chart.append(ctx_ch.from_dict(td))
+
+  rhs_chart = [u_gens[s] - c_chart[s] for s in range(k_len)] + list(comp_gens)
+  z_chart = []
+  for j in range(r):
+    zj = ctx_ch.from_dict({})
+    for k in range(r):
+      coeff_jk = n_inv[j, k]
+      if coeff_jk != 0:
+        zj += coeff_jk * rhs_chart[k]
+    z_chart.append(zj)
+
+  res = (ctx_ch, p_gens, z_chart, comp_indices)
+  chart_cache[supp_tuple] = res
+  return res
+
+
+def _flint_by_den_to_sympy(by_den, ctx_full, all_params, vars_z, all_symbols, den_flint_cache):
+  """Combine {b_den: fmpq_mpoly} over common denominator inside FLINT and convert once to SymPy."""
+  nonzero = [(b_den, p) for b_den, p in by_den.items() if not p.is_zero()]
+  if not nonzero:
+    return None
+  if len(nonzero) == 1:
+    b_den, sum_poly = nonzero[0]
+    num_sp = _flint_poly_to_sympy_fast(sum_poly, all_symbols)
+    if num_sp == 0:
+      return None
+    return num_sp if b_den == 1 else num_sp / b_den
+
+  den_flint = {}
+  for b_den, _ in nonzero:
+    df = den_flint_cache.get(b_den)
+    if df is None:
+      if b_den.is_Rational:
+        df = ctx_full.constant(fmpq(int(b_den.p), int(b_den.q)))
+      else:
+        dt = _poly_terms(b_den, all_params + list(vars_z))
+        df = ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in dt.items()})
+      den_flint_cache[b_den] = df
+    den_flint[b_den] = df
+
+  lcm_f = ctx_full.constant(1)
+  for df in den_flint.values():
+    g_d = lcm_f.gcd(df)
+    lcm_f = lcm_f * (df / g_d)
+  tot_num = ctx_full.from_dict({})
+  for b_den, sum_poly in nonzero:
+    tot_num += sum_poly * (lcm_f / den_flint[b_den])
+  if tot_num.is_zero():
+    return None
+  g_fin = tot_num.gcd(lcm_f)
+  if g_fin != ctx_full.constant(1):
+    tot_num = tot_num / g_fin
+    lcm_f = lcm_f / g_fin
+  num_sp = _flint_poly_to_sympy_fast(tot_num, all_symbols)
+  if num_sp == 0:
+    return None
+  if lcm_f == ctx_full.constant(1):
+    return num_sp
+  den_sp = _flint_poly_to_sympy_fast(lcm_f, all_symbols)
+  return num_sp / den_sp
+
+
+def _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=False):
   """Accelerated Pass 2 using python-flint C-level polynomial operations."""
   all_params = sorted(
       set().union(*(expr.free_symbols for _, expr in denom_forms), num_poly.free_symbols)
@@ -143,173 +251,156 @@ def _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z):
         ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in e_terms.items()})
     )
 
-  u_names = tuple(f'_U_{i}' for i in range(r))
-  ctx_chart = fmpq_mpoly_ctx.get(param_names + u_names, 'lex')
-
-  completed = {}
+  const_terms_cache = {}
+  chart_cache = {}
+  pow_cache = {}
+  bn_params_cache = {}
+  bn_full_cache = {}
+  cur_flint = {}
 
   for supp_tuple, state_list in by_support.items():
     if not supp_tuple:
-      total_c = sum(c for _, c in state_list)
-      completed[()] = total_c * num_poly
+      tgt = cur_flint.setdefault(((), ()), {})
+      for _, base_coeff in state_list:
+        b_num, b_den = sp.fraction(base_coeff)
+        if b_num.is_Rational:
+          tp = num_flint * fmpq(int(b_num.p), int(b_num.q))
+        else:
+          bf = bn_full_cache.get(b_num)
+          if bf is None:
+            bn_terms = _poly_terms(b_num, all_params)
+            bf = ctx_full.from_dict(
+                {m + (0,) * r: fmpq(p, q) for m, (p, q) in bn_terms.items()}
+            )
+            bn_full_cache[b_num] = bf
+          tp = num_flint * bf
+        prev = tgt.get(b_den)
+        tgt[b_den] = tp if prev is None else prev + tp
       continue
 
-    if len(supp_tuple) == r:
-      flat_n = []
-      for i in supp_tuple:
-        flat_n.extend(arr.normals[i])
-      n_mat = fmpz_mat(r, r, flat_n)
-      n_inv = n_mat.inv()
+    ctx_ch, p_gens, z_chart, comp_indices = _get_flint_chart(
+        arr, supp_tuple, all_params, param_names, r, num_params, const_terms_cache, chart_cache
+    )
+    k_len = len(supp_tuple)
+    p_in_u = num_flint.compose(*(p_gens + z_chart), ctx=ctx_ch)
 
-      u_gens = ctx_chart.gens()[num_params : num_params + r]
-      c_chart = []
-      for i in supp_tuple:
-        c_terms = _poly_terms(arr.consts[i], all_params)
-        td = {
-            tuple(monom) + (0,) * r: fmpq(p, q)
-            for monom, (p, q) in c_terms.items()
-        }
-        c_chart.append(ctx_chart.from_dict(td))
-
-      z_chart = []
-      for j in range(r):
-        zj = ctx_chart.from_dict({})
-        for k in range(r):
-          coeff_jk = n_inv[j, k]
-          if coeff_jk != 0:
-            diff_k = u_gens[k] - c_chart[k]
-            zj += coeff_jk * diff_k
-        z_chart.append(zj)
-
-      chart_param_gens = ctx_chart.gens()[:num_params]
-      p_in_u = num_flint.compose(
-          *(list(chart_param_gens) + z_chart), ctx=ctx_chart
-      )
-
+    if not comp_indices:
       u_terms = {}
       for monom, c_val in p_in_u.to_dict().items():
-        p_m = monom[:num_params]
-        u_m = monom[num_params:]
-        u_terms.setdefault(u_m, {})[p_m] = c_val
-
-      p_terms_flint = [
+        u_terms.setdefault(monom[num_params:], {})[monom[:num_params]] = c_val
+      p_terms_local = [
           (u_m, ctx_params.from_dict(p_dict)) for u_m, p_dict in u_terms.items()
       ]
 
+      # Group by (key, b_den, leftover_items) before lifting & multiplying by exprs_flint
+      grouped = {}
       for m, base_coeff in state_list:
         b_num, b_den = sp.fraction(base_coeff)
-        for monom, p_coeff in p_terms_flint:
-          rem_lbls = []
-          rem_pows = []
-          leftover_pow = {}
-          for k, i in enumerate(supp_tuple):
-            net_den_pow = m[i] - monom[k]
-            if net_den_pow > 0:
-              rem_lbls.append(arr.labels[i])
-              rem_pows.append(net_den_pow)
-            elif net_den_pow < 0:
-              leftover_pow[i] = -net_den_pow
+        if b_num.is_Rational:
+          b_factor = fmpq(int(b_num.p), int(b_num.q))
+        else:
+          b_factor = bn_params_cache.get(b_num)
+          if b_factor is None:
+            bn_terms = _poly_terms(b_num, all_params)
+            b_factor = ctx_params.from_dict(
+                {m_p: fmpq(p, q) for m_p, (p, q) in bn_terms.items()}
+            )
+            bn_params_cache[b_num] = b_factor
 
-          key = (tuple(rem_lbls), tuple(rem_pows))
-          completed.setdefault(key, []).append(
-              (b_num, b_den, p_coeff, leftover_pow)
-          )
-    else:
-      u_syms = [sp.Symbol(f'_U_{i}') for i in supp_tuple]
-      eqs = [sp.Eq(arr.exprs[i], u_syms[k]) for k, i in enumerate(supp_tuple)]
-      sol = sp.solve(eqs, arr.vars_z, dict=True)[0]
-      p_in_u = sp.Poly(sp.expand(num_poly.subs(sol)), *u_syms)
-      p_terms = p_in_u.terms()
-      for m, base_coeff in state_list:
-        b_num, b_den = sp.fraction(base_coeff)
-        for monom, p_coeff in p_terms:
+        for monom, p_coeff in p_terms_local:
           rem_lbls = []
           rem_pows = []
-          leftover_pow = {}
+          leftover_list = []
           for k, i in enumerate(supp_tuple):
             net_den_pow = m[i] - monom[k]
             if net_den_pow > 0:
               rem_lbls.append(arr.labels[i])
               rem_pows.append(net_den_pow)
             elif net_den_pow < 0:
-              leftover_pow[i] = -net_den_pow
-          key = (tuple(rem_lbls), tuple(rem_pows))
-          completed.setdefault(key, []).append(
-              (b_num, b_den, p_coeff, leftover_pow)
-          )
+              leftover_list.append((i, -net_den_pow))
+
+          key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
+          g_key = (key, b_den, tuple(leftover_list))
+          term_p = p_coeff * b_factor
+          prev_p = grouped.get(g_key)
+          grouped[g_key] = term_p if prev_p is None else prev_p + term_p
+
+      for (key, b_den, l_key), sum_p_params in grouped.items():
+        if sum_p_params.is_zero():
+          continue
+        tp = ctx_full.from_dict(
+            {m_p + (0,) * r: c for m_p, c in sum_p_params.to_dict().items()}
+        )
+        for i_left, pw in l_key:
+          tp *= _flint_expr_pow(exprs_flint, pow_cache, i_left, pw)
+        tgt = cur_flint.setdefault(key, {})
+        prev = tgt.get(b_den)
+        tgt[b_den] = tp if prev is None else prev + tp
+    else:
+      u_terms = {}
+      for monom, c_val in p_in_u.to_dict().items():
+        u_m = monom[num_params : num_params + k_len]
+        full_m = list(monom[:num_params]) + [0] * r
+        c_slice = monom[num_params + k_len :]
+        for c_pos, z_idx in enumerate(comp_indices):
+          full_m[num_params + z_idx] = c_slice[c_pos]
+        u_terms.setdefault(u_m, {})[tuple(full_m)] = c_val
+      p_terms_full = [
+          (u_m, ctx_full.from_dict(f_dict)) for u_m, f_dict in u_terms.items()
+      ]
+
+      grouped = {}
+      for m, base_coeff in state_list:
+        b_num, b_den = sp.fraction(base_coeff)
+        if b_num.is_Rational:
+          b_factor = fmpq(int(b_num.p), int(b_num.q))
+        else:
+          b_factor = bn_full_cache.get(b_num)
+          if b_factor is None:
+            bn_terms = _poly_terms(b_num, all_params)
+            b_factor = ctx_full.from_dict(
+                {m_p + (0,) * r: fmpq(p, q) for m_p, (p, q) in bn_terms.items()}
+            )
+            bn_full_cache[b_num] = b_factor
+
+        for monom, p_coeff in p_terms_full:
+          rem_lbls = []
+          rem_pows = []
+          leftover_list = []
+          for k, i in enumerate(supp_tuple):
+            net_den_pow = m[i] - monom[k]
+            if net_den_pow > 0:
+              rem_lbls.append(arr.labels[i])
+              rem_pows.append(net_den_pow)
+            elif net_den_pow < 0:
+              leftover_list.append((i, -net_den_pow))
+
+          key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
+          g_key = (key, b_den, tuple(leftover_list))
+          term_p = p_coeff * b_factor
+          prev_p = grouped.get(g_key)
+          grouped[g_key] = term_p if prev_p is None else prev_p + term_p
+
+      for (key, b_den, l_key), sum_p_full in grouped.items():
+        if sum_p_full.is_zero():
+          continue
+        tp = sum_p_full
+        for i_left, pw in l_key:
+          tp *= _flint_expr_pow(exprs_flint, pow_cache, i_left, pw)
+        tgt = cur_flint.setdefault(key, {})
+        prev = tgt.get(b_den)
+        tgt[b_den] = tp if prev is None else prev + tp
+
+  all_symbols = all_params + list(vars_z)
+  if return_flint:
+    return cur_flint, ctx_full, all_params, exprs_flint, all_symbols
 
   out = {}
-  all_symbols = all_params + list(vars_z)
-  bn_flint_cache = {}
-
-  for key, terms in completed.items():
-    if key == ():
-      out[()] = completed[()]
-      continue
-    by_den = {}
-    for b_num, b_den, p_c, l_pow in terms:
-      if isinstance(p_c, flint.fmpq_mpoly):
-        p_c_lifted = ctx_full.from_dict(
-            {m + (0,) * r: c for m, c in p_c.to_dict().items()}
-        )
-      else:
-        pc_terms = _poly_terms(p_c, all_params + list(vars_z))
-        p_c_lifted = ctx_full.from_dict(
-            {m: fmpq(p, q) for m, (p, q) in pc_terms.items()}
-        )
-
-      term_poly = p_c_lifted
-      for i_left, pw in l_pow.items():
-        term_poly *= exprs_flint[i_left] ** pw
-
-      if b_num.is_Rational:
-        term_poly *= fmpq(int(b_num.p), int(b_num.q))
-      else:
-        if b_num not in bn_flint_cache:
-          bn_terms = _poly_terms(b_num, all_params)
-          bn_flint_cache[b_num] = ctx_full.from_dict(
-              {m + (0,) * r: fmpq(p, q) for m, (p, q) in bn_terms.items()}
-          )
-        term_poly *= bn_flint_cache[b_num]
-
-      by_den.setdefault(b_den, ctx_full.from_dict({}))
-      by_den[b_den] += term_poly
-
-    if not by_den:
-      continue
-    if len(by_den) == 1:
-      b_den, sum_poly = next(iter(by_den.items()))
-      if not sum_poly.is_zero():
-        num_sp = _flint_poly_to_sympy_fast(sum_poly, all_symbols)
-        if num_sp != 0:
-          out[key] = num_sp / b_den
-    else:
-      # Combine over common denominator inside C-level FLINT fmpq_mpoly so exact zeros vanish instantly
-      den_flint = {}
-      for b_den in by_den:
-        if b_den.is_Rational:
-          den_flint[b_den] = ctx_full.constant(fmpq(int(b_den.p), int(b_den.q)))
-        else:
-          dt = _poly_terms(b_den, all_params + list(vars_z))
-          den_flint[b_den] = ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in dt.items()})
-      lcm_f = ctx_full.constant(1)
-      for df in den_flint.values():
-        g_d = lcm_f.gcd(df)
-        lcm_f = lcm_f * (df / g_d)
-      tot_num = ctx_full.from_dict({})
-      for b_den, sum_poly in by_den.items():
-        if not sum_poly.is_zero():
-          tot_num += sum_poly * (lcm_f / den_flint[b_den])
-      if not tot_num.is_zero():
-        g_fin = tot_num.gcd(lcm_f)
-        if g_fin != ctx_full.constant(1):
-          tot_num = tot_num / g_fin
-          lcm_f = lcm_f / g_fin
-        num_sp = _flint_poly_to_sympy_fast(tot_num, all_symbols)
-        den_sp = _flint_poly_to_sympy_fast(lcm_f, all_symbols)
-        if num_sp != 0:
-          out[key] = num_sp / den_sp
-
+  den_flint_cache = {}
+  for key, by_den in cur_flint.items():
+    val = _flint_by_den_to_sympy(by_den, ctx_full, all_params, vars_z, all_symbols, den_flint_cache)
+    if val is not None:
+      out[key] = val
   return out
 
 
@@ -369,19 +460,129 @@ def _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z):
   return out
 
 
+def _canonicalize_nbc_flint(arr, cur_flint, ctx_full, all_params, exprs_flint, all_symbols):
+  """Canonicalize lower-rank supports |I| < r completely inside C-level FLINT fmpq_mpoly."""
+  if not cur_flint or arr.r <= 0:
+    return {}
+
+  r = arr.r
+  param_names = tuple(str(s) for s in all_params)
+  num_params = len(param_names)
+  lbl_to_idx = {lbl: i for i, lbl in enumerate(arr.labels)}
+  const_terms_cache = {}
+  chart_cache = {}
+  pow_cache = {}
+
+  for k_len in range(r - 1, 0, -1):
+    keys_k = [k for k in list(cur_flint.keys()) if k not in ((), ((), ())) and len(k[0]) == k_len]
+    for key in keys_k:
+      by_den = cur_flint.pop(key)
+      lbls, pows = key
+      supp = tuple(lbl_to_idx[l] for l in lbls)
+
+      chart_info = None
+      for b_den, nf in by_den.items():
+        if nf.is_zero():
+          continue
+        if not any(d > 0 for d in nf.degrees()[num_params:]):
+          tgt = cur_flint.setdefault(key, {})
+          prev = tgt.get(b_den)
+          tgt[b_den] = nf if prev is None else prev + nf
+          continue
+
+        if chart_info is None:
+          chart_info = _get_flint_chart(
+              arr, supp, all_params, param_names, r, num_params, const_terms_cache, chart_cache
+          )
+        ctx_ch, p_gens, z_chart, comp_indices = chart_info
+        nc = nf.compose(*(p_gens + z_chart), ctx=ctx_ch)
+
+        by_u = {}
+        for monom, c_val in nc.to_dict().items():
+          u_m = monom[num_params : num_params + k_len]
+          full_m = list(monom[:num_params]) + [0] * r
+          c_slice = monom[num_params + k_len :]
+          for c_pos, z_idx in enumerate(comp_indices):
+            full_m[num_params + z_idx] = c_slice[c_pos]
+          by_u.setdefault(u_m, {})[tuple(full_m)] = c_val
+
+        for u_m, full_dict in by_u.items():
+          rem_lbls = []
+          rem_pows = []
+          leftover_list = []
+          for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
+            net = m_i - u_m[s_idx]
+            if net > 0:
+              rem_lbls.append(arr.labels[i_arr])
+              rem_pows.append(net)
+            elif net < 0:
+              leftover_list.append((i_arr, -net))
+          tp = ctx_full.from_dict(full_dict)
+          for i_left, pw in leftover_list:
+            tp *= _flint_expr_pow(exprs_flint, pow_cache, i_left, pw)
+          new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
+          tgt = cur_flint.setdefault(new_key, {})
+          prev = tgt.get(b_den)
+          tgt[b_den] = tp if prev is None else prev + tp
+
+  out = {}
+  den_flint_cache = {}
+  for key, by_den in cur_flint.items():
+    val = _flint_by_den_to_sympy(by_den, ctx_full, all_params, arr.vars_z, all_symbols, den_flint_cache)
+    if val is not None:
+      out[key] = val
+  return out
+
+
 def _canonicalize_nbc_output(arr, out):
   """Ensure every lower-rank support |I| < r has deg_{U_k}(Q_{I,m}) = 0 under canonical completion."""
   if not out or arr.r <= 0:
     return out
-  from itertools import combinations
+
+  cur = dict(out)
+  poly_key = ((), ())
+  if () in cur:
+    v0 = cur.pop(())
+    cur[((), ())] = v0 + cur[((), ())] if ((), ()) in cur else v0
+
+  all_params = sorted(
+      set().union(*(e.free_symbols for e in arr.exprs), *(v.free_symbols for v in cur.values()))
+      - set(arr.vars_z),
+      key=str,
+  )
+
+  if HAS_FLINT:
+    try:
+      param_names = tuple(str(s) for s in all_params)
+      z_names = tuple(str(s) for s in arr.vars_z)
+      all_symbols = all_params + list(arr.vars_z)
+      vars_z_set = set(arr.vars_z)
+      ctx_full = fmpq_mpoly_ctx.get(param_names + z_names, "lex")
+      exprs_flint = [
+          ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in _poly_terms(e, all_symbols).items()})
+          for e in arr.exprs
+      ]
+      cur_flint = {}
+      for key, expr in cur.items():
+        if expr == 0:
+          continue
+        tgt = cur_flint.setdefault(key, {})
+        for term_frac in sp.Add.make_args(expr):
+          num_t, den_t = sp.fraction(term_frac)
+          if den_t.free_symbols & vars_z_set:
+            num_t, den_t = sp.fraction(sp.together(term_frac))
+          if den_t.free_symbols & vars_z_set:
+            raise ValueError("z in denominator")
+          nt = _poly_terms(num_t, all_symbols)
+          nf = ctx_full.from_dict({m: fmpq(p, q) for m, (p, q) in nt.items()})
+          if not nf.is_zero():
+            prev = tgt.get(den_t)
+            tgt[den_t] = nf if prev is None else prev + nf
+      return _canonicalize_nbc_flint(arr, cur_flint, ctx_full, all_params, exprs_flint, all_symbols)
+    except Exception:
+      pass
 
   lbl_to_idx = {lbl: i for i, lbl in enumerate(arr.labels)}
-  cur = dict(out)
-  poly_key = ((), ()) if ((), ()) in cur else (() if () in cur else ((), ()))
-  if () in cur and ((), ()) in cur:
-    cur[((), ())] = sp.expand(cur.pop(()) + cur[((), ())])
-    poly_key = ((), ())
-
   chart_cache = {}
 
   def _get_chart(lbls):
@@ -408,14 +609,6 @@ def _canonicalize_nbc_output(arr, out):
     chart_cache[lbls] = (supp, u_syms, sol, comp_vars)
     return chart_cache[lbls]
 
-  all_params = sorted(
-      set().union(*(e.free_symbols for e in arr.exprs), *(v.free_symbols for v in cur.values()))
-      - set(arr.vars_z),
-      key=str,
-  )
-  param_names = tuple(str(s) for s in all_params)
-  n_p = len(param_names)
-
   for k_len in range(arr.r - 1, 0, -1):
     keys_k = [k for k in list(cur.keys()) if k not in ((), ((), ())) and len(k[0]) == k_len]
     for key in keys_k:
@@ -426,76 +619,33 @@ def _canonicalize_nbc_output(arr, out):
         cur[key] = expr
         continue
       lbls, pows = key
-      supp, u_syms, sol, comp_vars = _get_chart(lbls)
-
-      if HAS_FLINT:
-        u_names = tuple(f"_Uc_{i}" for i in range(k_len))
-        comp_names = tuple(str(s) for s in comp_vars)
-        z_names = tuple(str(s) for s in arr.vars_z)
-        ctx_in = fmpq_mpoly_ctx.get(param_names + z_names, "lex")
-        ctx_ch = fmpq_mpoly_ctx.get(param_names + u_names + comp_names, "lex")
-        ch_gens = ctx_ch.gens()
-        p_gens = list(ch_gens[:n_p])
-        z_sub_flint = []
-        for z in arr.vars_z:
-          zt = _poly_terms(sol[z], all_params + u_syms + list(comp_vars))
-          z_sub_flint.append(ctx_ch.from_dict({m: fmpq(p, q) for m, (p, q) in zt.items()}))
-
-        # Process each additive fraction term_frac = num_t / den_t without expanding den_t
-        for term_frac in sp.Add.make_args(expr):
-          num_t, den_t = sp.fraction(term_frac)
-          if den_t.free_symbols & set(arr.vars_z):
-            num_t, den_t = sp.fraction(sp.together(term_frac))
-          nt = _poly_terms(num_t, all_params + list(arr.vars_z))
-          nf = ctx_in.from_dict({m: fmpq(p, q) for m, (p, q) in nt.items()})
-          nc = nf.compose(*(p_gens + z_sub_flint), ctx=ctx_ch)
-          by_u = {}
-          for monom, c_val in nc.to_dict().items():
-            u_m = monom[n_p : n_p + k_len]
-            pc_m = monom[:n_p] + monom[n_p + k_len :]
-            by_u.setdefault(u_m, {})[pc_m] = c_val
-          ctx_pc = fmpq_mpoly_ctx.get(param_names + comp_names, "lex")
-          pc_syms = all_params + list(comp_vars)
-          for monom, pc_dict in by_u.items():
-            p_coeff = _flint_poly_to_sympy_fast(ctx_pc.from_dict(pc_dict), pc_syms) / den_t
-            rem_lbls, rem_pows = [], []
-            leftover = p_coeff
-            for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
-              net = m_i - monom[s_idx]
-              if net > 0:
-                rem_lbls.append(arr.labels[i_arr])
-                rem_pows.append(net)
-              elif net < 0:
-                leftover = leftover * (arr.exprs[i_arr] ** (-net))
-            new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
-            cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
-      else:
-        p_z = sp.Poly(expr, *arr.vars_z)
-        z_lin = [_linear_u_dict(sol[z], u_syms) for z in arr.vars_z]
-        u_acc = {}
-        for zmon, zcoeff in p_z.terms():
-          if zcoeff == 0:
-            continue
-          term_u = {(0,) * len(u_syms): sp.Integer(1)}
-          for v_idx, pw in enumerate(zmon):
-            if pw:
-              term_u = _mul_poly_dicts(term_u, _pow_poly_dict(z_lin[v_idx], pw, len(u_syms)), len(u_syms))
-          for umon, ucoeff in term_u.items():
-            u_acc[umon] = u_acc.get(umon, sp.Integer(0)) + zcoeff * ucoeff
-        for monom, p_coeff in u_acc.items():
-          if p_coeff == 0:
-            continue
-          rem_lbls, rem_pows = [], []
-          leftover = p_coeff
-          for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
-            net = m_i - monom[s_idx]
-            if net > 0:
-              rem_lbls.append(arr.labels[i_arr])
-              rem_pows.append(net)
-            elif net < 0:
-              leftover = leftover * (arr.exprs[i_arr] ** (-net))
-          new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
-          cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
+      supp, u_syms, sol, _ = _get_chart(lbls)
+      p_z = sp.Poly(expr, *arr.vars_z)
+      z_lin = [_linear_u_dict(sol[z], u_syms) for z in arr.vars_z]
+      u_acc = {}
+      for zmon, zcoeff in p_z.terms():
+        if zcoeff == 0:
+          continue
+        term_u = {(0,) * len(u_syms): sp.Integer(1)}
+        for v_idx, pw in enumerate(zmon):
+          if pw:
+            term_u = _mul_poly_dicts(term_u, _pow_poly_dict(z_lin[v_idx], pw, len(u_syms)), len(u_syms))
+        for umon, ucoeff in term_u.items():
+          u_acc[umon] = u_acc.get(umon, sp.Integer(0)) + zcoeff * ucoeff
+      for monom, p_coeff in u_acc.items():
+        if p_coeff == 0:
+          continue
+        rem_lbls, rem_pows = [], []
+        leftover = p_coeff
+        for s_idx, (i_arr, m_i) in enumerate(zip(supp, pows)):
+          net = m_i - monom[s_idx]
+          if net > 0:
+            rem_lbls.append(arr.labels[i_arr])
+            rem_pows.append(net)
+          elif net < 0:
+            leftover = leftover * (arr.exprs[i_arr] ** (-net))
+        new_key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else poly_key
+        cur[new_key] = cur.get(new_key, sp.Integer(0)) + leftover
 
   return {k: v for k, v in cur.items() if v != 0 and not (_numerically_zero(v) and sp.cancel(v) == 0)}
 
@@ -866,6 +1016,7 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
 
   # --- PASS 2: One cached affine chart substitution per distinct NBC simplex I ---
   t_p2_start = time.perf_counter()
+  flint_payload = None
   if not (num_poly.free_symbols & set(vars_z)):
     is_one = (num_poly == 1)
     out = {}
@@ -881,9 +1032,9 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
   elif backend == "modp":
     from .finite_field import pass2_modp
 
-    out = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z)
+    flint_payload = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=True)
   elif backend == "flint":
-    out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+    flint_payload = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=True)
   else:
     if HAS_FLINT:
       try:
@@ -891,20 +1042,26 @@ def fold_mb_nbc_reduce(num_poly, denom_forms, vars_z, init_m=None, backend="auto
           from .finite_field import HAS_FLINT_MODP, pass2_modp
 
           if HAS_FLINT_MODP:
-            out = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z)
+            flint_payload = pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=True)
           else:
-            out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+            flint_payload = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=True)
         else:
-          out = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z)
+          flint_payload = _pass2_flint(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=True)
       except Exception:
+        flint_payload = None
         out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
     else:
       out = _pass2_sympy(arr, nbc_m, num_poly, denom_forms, vars_z)
 
-  t_pass2 = time.perf_counter() - t_p2_start
-  if num_poly.free_symbols & set(vars_z):
+  if flint_payload is not None:
+    cur_flint, ctx_full, all_params_f, exprs_flint, all_symbols_f = flint_payload
+    out = _canonicalize_nbc_flint(arr, cur_flint, ctx_full, all_params_f, exprs_flint, all_symbols_f)
+    t_pass2 = time.perf_counter() - t_p2_start
+  elif num_poly.free_symbols & set(vars_z):
+    t_pass2 = time.perf_counter() - t_p2_start
     out = _canonicalize_nbc_output(arr, out)
   else:
+    t_pass2 = time.perf_counter() - t_p2_start
     out = {(((), ()) if k == () else k): v for k, v in out.items() if v != 0}
   if has_scaling:
     lbl_to_idx = {lbl: idx for idx, lbl in enumerate(arr.labels)}

@@ -125,27 +125,51 @@ def _bkk_minkowski_hull(
 
     if len(poly_terms_q) < 2 or n_vars < 2:
       return None
-    # Minkowski sum of Newton polytopes Newt(f_i) scaled to degree `deg`
-    pts_sum = [(0,) * n_vars]
     tot_fdeg = sum(fd for fd, _ in poly_terms_q)
     if tot_fdeg == 0:
       return None
+
+    # Use extremal vertices of each Newt(f_i) instead of all interior monomials
+    pts_sum = [(0,) * n_vars]
     for _, terms_q in poly_terms_q:
       supp = [m for m, c in terms_q if c != 0]
-      if len(supp) > 12:
-        return None
+      if not supp:
+        continue
+      if len(supp) >= n_vars + 2:
+        try:
+          p_arr = np.array(supp, dtype=np.float64)
+          v_idx = ConvexHull(p_arr).vertices
+          v_pts = [supp[v] for v in v_idx]
+        except Exception:
+          v_pts = supp
+      else:
+        v_pts = supp
+
       nxt = set()
       for p0 in pts_sum:
-        for s0 in supp:
+        for s0 in v_pts:
           nxt.add(tuple(p0[j] + s0[j] for j in range(n_vars)))
       pts_sum = list(nxt)
-      if len(pts_sum) > 400:
-        return None
+      if len(pts_sum) > 800:
+        break
 
     scale = max(1.0, float(deg) / float(tot_fdeg))
-    arr = np.array([[c * scale for c in pt] for pt in pts_sum], dtype=np.float64)
-    hull = ConvexHull(arr)
-    return hull.equations  # a @ x + b <= 1e-9
+    if len(pts_sum) <= 500:
+      arr = np.array([[c * scale for c in pt] for pt in pts_sum], dtype=np.float64)
+      hull = ConvexHull(arr)
+      return hull.equations
+
+    # High-density fallback: coordinate bounding box + simplex bound halfspaces (never drop to dense Macaulay)
+    eqs = []
+    for j in range(n_vars):
+      max_j = max(pt[j] for pt in pts_sum) * scale
+      row = [0.0] * (n_vars + 1)
+      row[j] = 1.0
+      row[n_vars] = -max_j
+      eqs.append(row)
+    # Total degree halfspace
+    eqs.append([1.0] * n_vars + [-float(deg)])
+    return np.array(eqs, dtype=np.float64)
   except Exception:
     return None
 

@@ -114,22 +114,49 @@ def _lift_nullspace_crt(eq_rows_q, n_cols):
 
 
 def _filter_minimal_generators_fp(null_q, bas0, redundant_rows_modp, n_cols, p0):
-  """Filter out lower-degree polynomial multiples z_a * phi^{(d-1)} over F_{p0}."""
+  """Filter out lower-degree polynomial multiples z_a * phi^{(d-1)} over F_{p0} via incremental echelon reduction."""
   if not redundant_rows_modp or not HAS_FLINT_MODP:
     return null_q
   from flint import nmod_mat
 
   cur_span = list(redundant_rows_modp)
   m_base = nmod_mat(len(cur_span), n_cols, [x for r in cur_span for x in r], p0)
-  _, rk_cur = m_base.rref()
+  rf_mat, rk_cur = m_base.rref()
+
+  # Build pivot map: piv_col -> row_index in rf_mat
+  piv_rows = {}
+  for r_i in range(rk_cur):
+    for c_j in range(n_cols):
+      if rf_mat[r_i, c_j] != 0:
+        piv_rows[c_j] = r_i
+        break
+
   minimal_q = []
+  echelon_rows = {piv: [int(rf_mat[r_idx, c]) for c in range(n_cols)] for piv, r_idx in piv_rows.items()}
+
   for vec_q, vec_mod in zip(null_q, bas0):
-    m_test = nmod_mat(len(cur_span) + 1, n_cols, [x for r in cur_span + [vec_mod] for x in r], p0)
-    _, rk_new = m_test.rref()
-    if rk_new > rk_cur:
+    v = list(vec_mod)
+    # Reduce v against current echelon rows
+    for piv_c in sorted(echelon_rows.keys()):
+      lead = v[piv_c]
+      if lead != 0:
+        p_row = echelon_rows[piv_c]
+        for c in range(piv_c, n_cols):
+          v[c] = (v[c] - lead * p_row[c]) % p0
+
+    # Find new pivot if v is non-zero
+    new_piv = None
+    for c in range(n_cols):
+      if v[c] != 0:
+        new_piv = c
+        break
+
+    if new_piv is not None:
+      inv_lead = pow(v[new_piv], p0 - 2, p0)
+      v = [(x * inv_lead) % p0 for x in v]
+      echelon_rows[new_piv] = v
       minimal_q.append(vec_q)
-      cur_span.append(vec_mod)
-      rk_cur = rk_new
+
   return minimal_q
 
 

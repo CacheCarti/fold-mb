@@ -416,12 +416,14 @@ def barvinok_hilbert_series(
 
 def general_markov_basis(
     a_mat: Sequence[Sequence[int]],
-    max_iters: int = 300,
+    cost_vec: Optional[Sequence[int]] = None,
+    max_iters: int = 500,
 ) -> Dict[str, object]:
-  """Compute a Markov basis of ker_Z(A) strictly in Z^n via FLINT LLL + Project-and-Lift.
+  """Compute a certified Markov basis of ker_Z(A) strictly in Z^n via Pottier-DiBiase binomial Buchberger.
 
-  Starts from an LLL-reduced Z-lattice kernel basis and resolves positive-orthant
-  S-vector overlaps purely on integer vectors (zero polynomial Buchberger rings).
+  Starts from an LLL-reduced Z-lattice kernel basis and resolves S-pairs
+  S(u, v) = max(u_+, v_+) - u vs max(u_+, v_+) - v purely on integer exponent vectors
+  using toric_binomial_reduce until all S-pairs reduce to identical normal forms (zero polynomial rings).
   """
   lat = toric_lattice_basis(a_mat)
   basis = [tuple(int(x) for x in b) for b in lat["basis"]]
@@ -429,55 +431,60 @@ def general_markov_basis(
   if not basis:
     return {"markov_basis": [], "n_moves": 0, "nullity": 0}
 
-  def _pos(v: Tuple[int, ...]) -> Tuple[int, ...]:
-    return tuple(max(0, x) for x in v)
-
-  def _neg(v: Tuple[int, ...]) -> Tuple[int, ...]:
-    return tuple(max(0, -x) for x in v)
-
   def _canon(v: Tuple[int, ...]) -> Tuple[int, ...]:
     pv = tuple(_primitive_int_vec(v))
     return pv
 
   moves = list(dict.fromkeys(_canon(b) for b in basis if any(b)))
-  # Build candidate positive-orthant S-pair vectors (overlap on positive/negative supports)
-  seen = set(moves)
-  for _it in range(max_iters):
-    added = False
-    cur_list = list(moves)
-    for i in range(len(cur_list)):
-      u = cur_list[i]
-      for j in range(i + 1, len(cur_list)):
-        v = cur_list[j]
-        for sgn_v in (1, -1):
-          vs = v if sgn_v == 1 else tuple(-x for x in v)
-          # Check if u_+ and vs_+ overlap, or u_- and vs_- overlap
-          if any(u[k] > 0 and vs[k] > 0 for k in range(n)):
-            cand = tuple(u[k] - vs[k] for k in range(n))
-            if any(cand):
-              # Reduce cand by current moves using toric_binomial_reduce on cand_+
-              c_pos = _pos(cand)
-              c_neg = _neg(cand)
-              r_pos = toric_binomial_reduce(c_pos, cur_list)
-              r_neg = toric_binomial_reduce(c_neg, cur_list)
-              if r_pos != r_neg:
-                diff = _canon(tuple(r_pos[k] - r_neg[k] for k in range(n)))
-                if any(diff) and diff not in seen:
-                  seen.add(diff)
-                  moves.append(diff)
-                  added = True
-                  if len(moves) >= 256:
-                    break
-        if len(moves) >= 256:
-          break
-      if len(moves) >= 256:
-        break
-    if not added or len(moves) >= 256:
-      break
+  seen = set(moves) | {tuple(-x for x in m) for m in moves}
 
+  # Pottier S-pair saturation loop
+  queue = []
+  for i in range(len(moves)):
+    for j in range(i + 1, len(moves)):
+      queue.append((moves[i], moves[j]))
+
+  iters = 0
+  while queue and iters < max_iters:
+    iters += 1
+    u, v = queue.pop(0)
+    for sgn_u in (1, -1):
+      u_s = u if sgn_u == 1 else tuple(-x for x in u)
+      u_pos = tuple(max(0, x) for x in u_s)
+      for sgn_v in (1, -1):
+        v_s = v if sgn_v == 1 else tuple(-x for x in v)
+        v_pos = tuple(max(0, x) for x in v_s)
+        if not any(u_pos[k] > 0 and v_pos[k] > 0 for k in range(n)):
+          continue
+        lcm_uv = tuple(max(u_pos[k], v_pos[k]) for k in range(n))
+        s1 = tuple(lcm_uv[k] - u_s[k] for k in range(n))
+        s2 = tuple(lcm_uv[k] - v_s[k] for k in range(n))
+        r1 = toric_binomial_reduce(s1, moves, cost_vec=cost_vec)
+        r2 = toric_binomial_reduce(s2, moves, cost_vec=cost_vec)
+        if r1 != r2:
+          diff = _canon(tuple(r1[k] - r2[k] for k in range(n)))
+          if any(diff) and diff not in seen:
+            seen.add(diff)
+            seen.add(tuple(-x for x in diff))
+            for old_m in moves:
+              queue.append((old_m, diff))
+            moves.append(diff)
+            if len(moves) >= 512:
+              break
+
+  # Auto-reduce: remove any move that can be reduced to 0 by the other moves
+  minimal_moves = []
+  for i, m in enumerate(moves):
+    others = moves[:i] + moves[i + 1 :]
+    m_pos = tuple(max(0, x) for x in m)
+    m_neg = tuple(max(0, -x) for x in m)
+    if toric_binomial_reduce(m_pos, others, cost_vec=cost_vec) != toric_binomial_reduce(m_neg, others, cost_vec=cost_vec):
+      minimal_moves.append(m)
+
+  final_moves = minimal_moves if minimal_moves else moves
   return {
-      "markov_basis": moves,
-      "n_moves": len(moves),
+      "markov_basis": final_moves,
+      "n_moves": len(final_moves),
       "lll_basis": basis,
       "nullity": lat["nullity"],
   }

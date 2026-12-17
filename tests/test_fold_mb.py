@@ -2262,3 +2262,41 @@ def test_wide_pass1_15_denoms_and_equal_mass_laporta():
   assert sp.simplify(red[("J", 2, 1)][("J", 1, 0)] - (2 - d) / 14) == 0
 
 
+def test_pass2_high_degree_polynomial_numerator_flint_and_modp():
+  """Regression test for Pass 2 + lower-rank canonicalization on high-degree numerators."""
+  import random
+  from fold_mb.nbc_pfd import fold_mb_nbc_reduce
+
+  c2, c3, c4, c5 = sp.symbols("c2 c3 c4 c5")
+  d03 = [
+      ("D0", c2),
+      ("D1", c3),
+      ("D2", 1 + c2 - c4),
+      ("D3", -1 + c3 + c4),
+      ("D4", -1 + c3 - c5),
+      ("D5", c2 + c3 - c5),
+      ("D6", c2 - c4 - c5),
+  ]
+  num = (c2 + 2 * c3 - c4 + 3 * c5 + 1) ** 6
+  nbc_f, _, p2_f, _ = fold_mb_nbc_reduce(num, d03, (c2, c3, c4, c5), init_m=(1,) * 7, backend="flint")
+  nbc_m, _, p2_m, _ = fold_mb_nbc_reduce(num, d03, (c2, c3, c4, c5), init_m=(1,) * 7, backend="modp")
+
+  assert set(nbc_f.keys()) == set(nbc_m.keys())
+  assert p2_f < 2.0
+  assert p2_m < 5.0
+  for k in nbc_f:
+    assert sp.expand(nbc_f[k] - nbc_m[k]) == 0
+
+  dmap = dict(d03)
+  orig = num / sp.Mul(*(e for _, e in d03))
+  recon = sum(
+      c / sp.Mul(*(dmap[l] ** pw for l, pw in zip(lbls, pows))) if lbls else c
+      for (lbls, pows), c in nbc_f.items()
+  )
+  rng = random.Random(1337)
+  for _ in range(5):
+    subs = {v: sp.Rational(rng.randint(3, 19), rng.randint(2, 11)) for v in (c2, c3, c4, c5)}
+    assert sp.Rational(orig.subs(subs) - recon.subs(subs)) == 0
+
+
+

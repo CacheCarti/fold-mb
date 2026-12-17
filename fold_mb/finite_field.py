@@ -124,116 +124,173 @@ def _eval_pass2_single_prime(
         ctx_full.from_dict({m: to_modp(cp, cq) for m, (cp, cq) in et.items()})
     )
 
-  completed = {}
+  from .nbc_pfd import canonical_comp_indices
+
+  const_terms_cache = {}
+  pow_cache = {}
+  bn_params_cache = {}
+  bn_full_cache = {}
+  out_mod = {}
+
+  def _expr_pow(il, pw):
+    k = (il, pw)
+    res = pow_cache.get(k)
+    if res is None:
+      res = exprs_mod[il] ** pw
+      pow_cache[k] = res
+    return res
+
   for supp_tuple, state_list in by_support.items():
     if not supp_tuple:
       continue
-    if len(supp_tuple) == r:
-      flat_n = [arr.normals[i][j] % p for i in supp_tuple for j in range(r)]
-      n_mat = nmod_mat(r, r, flat_n, p)
-      n_inv = n_mat.inv()
+    k_len = len(supp_tuple)
+    comp_indices = () if k_len == r else canonical_comp_indices(arr, supp_tuple)
 
-      u_gens = ctx_chart.gens()[num_params : num_params + r]
-      c_chart = []
-      for i in supp_tuple:
+    flat_n = [arr.normals[i][j] % p for i in supp_tuple for j in range(r)]
+    for j in comp_indices:
+      for col in range(r):
+        flat_n.append(1 if col == j else 0)
+    n_inv = nmod_mat(r, r, flat_n, p).inv()
+
+    u_names_k = tuple(f"_U_{i}" for i in range(k_len))
+    comp_names = tuple(str(arr.vars_z[j]) for j in comp_indices)
+    ctx_ch = nmod_mpoly_ctx.get(param_names + u_names_k + comp_names, p, "lex")
+    ch_gens = ctx_ch.gens()
+    p_gens = list(ch_gens[:num_params])
+    u_gens = ch_gens[num_params : num_params + k_len]
+    comp_gens = ch_gens[num_params + k_len : num_params + r]
+
+    c_chart = []
+    for i in supp_tuple:
+      ct = const_terms_cache.get(i)
+      if ct is None:
         ct = _poly_terms_dict(arr.consts[i], all_params)
-        c_chart.append(
-            ctx_chart.from_dict(
-                {tuple(mon) + (0,) * r: to_modp(cp, cq) for mon, (cp, cq) in ct.items()}
-            )
-        )
-      z_chart = []
-      for j in range(r):
-        zj = ctx_chart.from_dict({})
-        for k in range(r):
-          cjk = int(n_inv[j, k])
-          if cjk != 0:
-            zj += cjk * (u_gens[k] - c_chart[k])
-        z_chart.append(zj)
-      p_in_u = num_mod.compose(
-          *(list(ctx_chart.gens()[:num_params]) + z_chart), ctx=ctx_chart
+        const_terms_cache[i] = ct
+      c_chart.append(
+          ctx_ch.from_dict(
+              {tuple(mon) + (0,) * r: to_modp(cp, cq) for mon, (cp, cq) in ct.items()}
+          )
       )
+    rhs_ch = [u_gens[s] - c_chart[s] for s in range(k_len)] + list(comp_gens)
+    z_chart = []
+    for j in range(r):
+      zj = ctx_ch.from_dict({})
+      for k in range(r):
+        cjk = int(n_inv[j, k])
+        if cjk != 0:
+          zj += cjk * rhs_ch[k]
+      z_chart.append(zj)
+
+    p_in_u = num_mod.compose(*(p_gens + z_chart), ctx=ctx_ch)
+
+    if not comp_indices:
       u_terms = {}
       for monom, c_val in p_in_u.to_dict().items():
         u_terms.setdefault(monom[num_params:], {})[monom[:num_params]] = c_val
-      p_terms_mod = [
+      p_terms_local = [
           (u_m, ctx_params.from_dict(pd)) for u_m, pd in u_terms.items()
       ]
-
+      grouped = {}
       for m, base_coeff in state_list:
         b_num, b_den = sp.fraction(base_coeff)
-        for monom, p_coeff in p_terms_mod:
-          rem_lbls, rem_pows, leftover_pow = [], [], {}
+        if b_num.is_Rational:
+          bf = to_modp(int(b_num.p), int(b_num.q))
+        else:
+          bf = bn_params_cache.get(b_num)
+          if bf is None:
+            bnt = _poly_terms_dict(b_num, all_params)
+            bf = ctx_params.from_dict(
+                {mp_: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
+            )
+            bn_params_cache[b_num] = bf
+        for monom, p_coeff in p_terms_local:
+          rem_lbls, rem_pows, leftover_list = [], [], []
           for k, i in enumerate(supp_tuple):
             net = m[i] - monom[k]
             if net > 0:
               rem_lbls.append(arr.labels[i])
               rem_pows.append(net)
             elif net < 0:
-              leftover_pow[i] = -net
-          key = (tuple(rem_lbls), tuple(rem_pows))
-          completed.setdefault(key, []).append(
-              (b_num, b_den, p_coeff, leftover_pow)
-          )
+              leftover_list.append((i, -net))
+          key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
+          g_key = (key, b_den, tuple(leftover_list))
+          tp_p = p_coeff * bf
+          prev = grouped.get(g_key)
+          grouped[g_key] = tp_p if prev is None else prev + tp_p
+
+      for (key, b_den, l_key), sum_p in grouped.items():
+        if sum_p.is_zero():
+          continue
+        tp = ctx_full.from_dict({mp_ + (0,) * r: c for mp_, c in sum_p.to_dict().items()})
+        for il, pw in l_key:
+          tp *= _expr_pow(il, pw)
+        if not tp.is_zero():
+          d_map = out_mod.setdefault(key, {})
+          prev = d_map.get(b_den)
+          cur_p = ctx_full.from_dict(prev) + tp if prev is not None else tp
+          if cur_p.is_zero():
+            d_map.pop(b_den, None)
+          else:
+            d_map[b_den] = {m: int(c) for m, c in cur_p.to_dict().items()}
     else:
-      u_syms = [sp.Symbol(f"_U_{i}") for i in supp_tuple]
-      eqs = [sp.Eq(arr.exprs[i], u_syms[k]) for k, i in enumerate(supp_tuple)]
-      sol = sp.solve(eqs, arr.vars_z, dict=True)[0]
-      p_in_u = sp.Poly(sp.expand(num_poly.subs(sol)), *u_syms)
-      p_terms = p_in_u.terms()
+      u_terms = {}
+      for monom, c_val in p_in_u.to_dict().items():
+        u_m = monom[num_params : num_params + k_len]
+        full_m = list(monom[:num_params]) + [0] * r
+        c_slice = monom[num_params + k_len :]
+        for c_pos, z_idx in enumerate(comp_indices):
+          full_m[num_params + z_idx] = c_slice[c_pos]
+        u_terms.setdefault(u_m, {})[tuple(full_m)] = c_val
+      p_terms_full = [
+          (u_m, ctx_full.from_dict(fd)) for u_m, fd in u_terms.items()
+      ]
+      grouped = {}
       for m, base_coeff in state_list:
         b_num, b_den = sp.fraction(base_coeff)
-        for monom, p_coeff in p_terms:
-          rem_lbls, rem_pows, leftover_pow = [], [], {}
+        if b_num.is_Rational:
+          bf = to_modp(int(b_num.p), int(b_num.q))
+        else:
+          bf = bn_full_cache.get(b_num)
+          if bf is None:
+            bnt = _poly_terms_dict(b_num, all_params)
+            bf = ctx_full.from_dict(
+                {mp_ + (0,) * r: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
+            )
+            bn_full_cache[b_num] = bf
+        for monom, p_coeff in p_terms_full:
+          rem_lbls, rem_pows, leftover_list = [], [], []
           for k, i in enumerate(supp_tuple):
             net = m[i] - monom[k]
             if net > 0:
               rem_lbls.append(arr.labels[i])
               rem_pows.append(net)
             elif net < 0:
-              leftover_pow[i] = -net
-          key = (tuple(rem_lbls), tuple(rem_pows))
-          completed.setdefault(key, []).append(
-              (b_num, b_den, p_coeff, leftover_pow)
-          )
+              leftover_list.append((i, -net))
+          key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
+          g_key = (key, b_den, tuple(leftover_list))
+          tp_p = p_coeff * bf
+          prev = grouped.get(g_key)
+          grouped[g_key] = tp_p if prev is None else prev + tp_p
 
-  out_mod = {}
-  for key, terms in completed.items():
-    by_den = {}
-    for b_num, b_den, p_c, l_pow in terms:
-      if isinstance(p_c, flint.nmod_mpoly):
-        p_c_lifted = ctx_full.from_dict(
-            {m + (0,) * r: c for m, c in p_c.to_dict().items()}
-        )
-      else:
-        pc_t = _poly_terms_dict(p_c, all_params + list(vars_z))
-        p_c_lifted = ctx_full.from_dict(
-            {m: to_modp(cp, cq) for m, (cp, cq) in pc_t.items()}
-        )
-      tp = p_c_lifted
-      for il, pw in l_pow.items():
-        tp *= exprs_mod[il] ** pw
-      if b_num.is_Rational:
-        tp *= to_modp(int(b_num.p), int(b_num.q))
-      else:
-        bnt = _poly_terms_dict(b_num, all_params)
-        tp *= ctx_full.from_dict(
-            {m + (0,) * r: to_modp(cp, cq) for m, (cp, cq) in bnt.items()}
-        )
-      by_den.setdefault(b_den, ctx_full.from_dict({}))
-      by_den[b_den] += tp
+      for (key, b_den, l_key), sum_p in grouped.items():
+        if sum_p.is_zero():
+          continue
+        tp = sum_p
+        for il, pw in l_key:
+          tp *= _expr_pow(il, pw)
+        if not tp.is_zero():
+          d_map = out_mod.setdefault(key, {})
+          prev = d_map.get(b_den)
+          cur_p = ctx_full.from_dict(prev) + tp if prev is not None else tp
+          if cur_p.is_zero():
+            d_map.pop(b_den, None)
+          else:
+            d_map[b_den] = {m: int(c) for m, c in cur_p.to_dict().items()}
 
-    nonempty = {
-        b_den: {m: int(c) for m, c in sp_p.to_dict().items()}
-        for b_den, sp_p in by_den.items()
-        if not sp_p.is_zero()
-    }
-    if nonempty:
-      out_mod[key] = nonempty
-  return out_mod
+  return {k: v for k, v in out_mod.items() if v}
 
 
-def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z):
+def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=False):
   """Modular Pass 2 over 61-bit primes with CRT + Wang rational reconstruction.
 
   Executes C-level nmod_mpoly arithmetic mod p_i and certifies exact Q
@@ -260,7 +317,7 @@ def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z):
     by_support.setdefault(supp_tuple, []).append((m, coeff))
 
   out = {}
-  if () in by_support:
+  if not return_flint and () in by_support:
     total_c = sum(c for _, c in by_support[()])
     val0 = sp.expand(total_c * num_poly)
     if val0 != 0:
@@ -360,6 +417,41 @@ def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z):
         break
 
     if all_ok:
+      if return_flint:
+        from flint import fmpq, fmpq_mpoly_ctx
+
+        param_names = tuple(str(s) for s in all_params)
+        z_names = tuple(str(s) for s in vars_z)
+        r = len(vars_z)
+        ctx_full = fmpq_mpoly_ctx.get(param_names + z_names, "lex")
+        exprs_flint = [
+            ctx_full.from_dict({m: fmpq(cp, cq) for m, (cp, cq) in _poly_terms_dict(e, all_symbols).items()})
+            for e in arr.exprs
+        ]
+        cur_flint = {}
+        if () in by_support:
+          num_flint = ctx_full.from_dict(
+              {m: fmpq(cp, cq) for m, (cp, cq) in _poly_terms_dict(num_poly, all_symbols).items()}
+          )
+          tgt0 = cur_flint.setdefault(((), ()), {})
+          for _, base_coeff in by_support[()]:
+            b_num, b_den = sp.fraction(base_coeff)
+            if b_num.is_Rational:
+              tp = num_flint * fmpq(int(b_num.p), int(b_num.q))
+            else:
+              bnt = _poly_terms_dict(b_num, all_params)
+              tp = num_flint * ctx_full.from_dict({mp_ + (0,) * r: fmpq(cp, cq) for mp_, (cp, cq) in bnt.items()})
+            prev = tgt0.get(b_den)
+            tgt0[b_den] = tp if prev is None else prev + tp
+        for key, den_map in reconstructed.items():
+          tgt = cur_flint.setdefault(key, {})
+          for b_den, rec_terms in den_map.items():
+            fp = ctx_full.from_dict({m: fmpq(cp, cq) for m, (cp, cq) in rec_terms.items()})
+            if not fp.is_zero():
+              prev = tgt.get(b_den)
+              tgt[b_den] = fp if prev is None else prev + fp
+        return cur_flint, ctx_full, all_params, exprs_flint, all_symbols
+
       for key, den_map in reconstructed.items():
         val = sp.Integer(0)
         for b_den, rec_terms in den_map.items():

@@ -109,26 +109,86 @@ class HyperplaneArrangement:
       var_masks.append(vm)
     max_size = min(self.r + 1, len(idx_list))
     found_masks = [pm for pm, _, _, _, _ in self._circuit_masks]
-    for size in range(2, max_size + 1):
-      for sub in combinations(idx_list, size):
-        smask = 0
-        # Necessary condition for minimal circuit: every variable in sub appears >= 2 times
-        seen_once = 0
-        seen_twice = 0
-        for i in sub:
-          smask |= 1 << i
-          vm = var_masks[i]
-          seen_twice |= seen_once & vm
-          seen_once |= vm
-        if seen_once != seen_twice:
-          continue
-        if any((smask & pm) == pm for pm in found_masks):
-          continue
-        res = compute_fn(sub, self.normals, self.consts, self.r)
-        if res is not None:
-          lam, delta_c = res
-          self._add_circuit(sub, lam, delta_c)
-          found_masks.append(smask)
+
+    import math
+    tot_combs = sum(math.comb(len(idx_list), s) for s in range(2, max_size + 1))
+
+    if tot_combs <= 150000 or not HAS_FLINT:
+      for size in range(2, max_size + 1):
+        for sub in combinations(idx_list, size):
+          smask = 0
+          seen_once = 0
+          seen_twice = 0
+          for i in sub:
+            smask |= 1 << i
+            vm = var_masks[i]
+            seen_twice |= seen_once & vm
+            seen_once |= vm
+          if seen_once != seen_twice:
+            continue
+          if any((smask & pm) == pm for pm in found_masks):
+            continue
+          res = compute_fn(sub, self.normals, self.consts, self.r)
+          if res is not None:
+            lam, delta_c = res
+            self._add_circuit(sub, lam, delta_c)
+            found_masks.append(smask)
+    else:
+      # Large active arrangement fallback: exhaustive for size <= 4, plus matroid RREF basis pivoting for higher sizes
+      for size in range(2, min(5, max_size + 1)):
+        for sub in combinations(idx_list, size):
+          smask = 0
+          seen_once = 0
+          seen_twice = 0
+          for i in sub:
+            smask |= 1 << i
+            vm = var_masks[i]
+            seen_twice |= seen_once & vm
+            seen_once |= vm
+          if seen_once != seen_twice:
+            continue
+          if any((smask & pm) == pm for pm in found_masks):
+            continue
+          res = compute_fn(sub, self.normals, self.consts, self.r)
+          if res is not None:
+            lam, delta_c = res
+            self._add_circuit(sub, lam, delta_c)
+            found_masks.append(smask)
+
+      # Pivot-based fundamental circuits across column shifts and random basis pivots
+      from flint import fmpq_mat
+      n_idx = len(idx_list)
+      n_passes = min(n_idx * 2, 4 * self.r + 12)
+      for p_shift in range(n_passes):
+        order = idx_list[p_shift % n_idx:] + idx_list[:p_shift % n_idx]
+        flat_o = [self.normals[order[col]][row] for row in range(self.r) for col in range(n_idx)]
+        mat_o = fmpq_mat(self.r, n_idx, flat_o)
+        rf_o, rk_o = mat_o.rref()
+        piv_cols = []
+        piv_rows = {}
+        for row in range(rk_o):
+          for col in range(n_idx):
+            if rf_o[row, col] != 0:
+              piv_cols.append(col)
+              piv_rows[col] = row
+              break
+        free = [c for c in range(n_idx) if c not in piv_rows]
+        for fc in free:
+          supp = [order[fc]]
+          for pc in piv_cols:
+            row = piv_rows[pc]
+            if rf_o[row, fc] != 0:
+              supp.append(order[pc])
+          smask = 0
+          for i in supp:
+            smask |= 1 << i
+          if any((smask & pm) == pm for pm in found_masks):
+            continue
+          res = compute_fn(tuple(sorted(supp)), self.normals, self.consts, self.r)
+          if res is not None:
+            lam, delta_c = res
+            self._add_circuit(tuple(sorted(supp)), lam, delta_c)
+            found_masks.append(smask)
 
   def find_circuit_mask(self, supp_mask):
     """Fast bitmask circuit lookup and on-demand discovery."""

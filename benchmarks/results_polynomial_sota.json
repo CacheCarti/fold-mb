@@ -1,0 +1,78 @@
+{
+  "entry_03_089_polynomial": {
+    "deg_1": {
+      "degree": 1,
+      "terms": 34,
+      "fold_mb_flint_sec": 0.0195,
+      "fold_mb_flint_p1_sec": 0.0101,
+      "fold_mb_flint_p2_sec": 0.0094,
+      "fold_mb_modp_sec": 0.0383,
+      "fold_mb_modp_p1_sec": 0.0116,
+      "fold_mb_modp_p2_sec": 0.0267,
+      "singular_slimgb_reduce_sec": 0.001,
+      "singular_pfd_lib_sec": 0.681
+    },
+    "deg_2": {
+      "degree": 2,
+      "terms": 41,
+      "fold_mb_flint_sec": 0.0721,
+      "fold_mb_flint_p1_sec": 0.0239,
+      "fold_mb_flint_p2_sec": 0.0483,
+      "fold_mb_modp_sec": 0.0712,
+      "fold_mb_modp_p1_sec": 0.0167,
+      "fold_mb_modp_p2_sec": 0.0546,
+      "singular_slimgb_reduce_sec": 0.001,
+      "singular_pfd_lib_sec": 1.397
+    },
+    "deg_4": {
+      "degree": 4,
+      "terms": 75,
+      "fold_mb_flint_sec": 0.1737,
+      "fold_mb_flint_p1_sec": 0.0199,
+      "fold_mb_flint_p2_sec": 0.1538,
+      "fold_mb_modp_sec": 0.3159,
+      "fold_mb_modp_p1_sec": 0.0094,
+      "fold_mb_modp_p2_sec": 0.3066,
+      "singular_slimgb_reduce_sec": 0.001,
+      "singular_pfd_lib_sec": 2.222
+    },
+    "deg_6": {
+      "degree": 6,
+      "terms": 96,
+      "fold_mb_flint_sec": 0.2107,
+      "fold_mb_flint_p1_sec": 0.0111,
+      "fold_mb_flint_p2_sec": 0.1996,
+      "fold_mb_modp_sec": 1.6584,
+      "fold_mb_modp_p1_sec": 0.012,
+      "fold_mb_modp_p2_sec": 1.6464,
+      "singular_slimgb_reduce_sec": 0.007,
+      "singular_pfd_lib_sec": 2.344
+    }
+  },
+  "entry_14_075_polynomial": {
+    "deg_1": {
+      "degree": 1,
+      "terms": 329,
+      "fold_mb_flint_sec": 0.0683,
+      "fold_mb_flint_p1_sec": 0.0385,
+      "fold_mb_flint_p2_sec": 0.0298,
+      "singular_slimgb_reduce_sec": 0.004
+    },
+    "deg_2": {
+      "degree": 2,
+      "terms": 347,
+      "fold_mb_flint_sec": 0.1307,
+      "fold_mb_flint_p1_sec": 0.0094,
+      "fold_mb_flint_p2_sec": 0.1213,
+      "singular_slimgb_reduce_sec": 0.007
+    },
+    "deg_4": {
+      "degree": 4,
+      "terms": 469,
+      "fold_mb_flint_sec": 0.5964,
+      "fold_mb_flint_p1_sec": 0.0279,
+      "fold_mb_flint_p2_sec": 0.5685,
+      "singular_slimgb_reduce_sec": 0.023
+    }
+  }
+}
