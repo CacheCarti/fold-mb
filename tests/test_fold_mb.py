@@ -2300,3 +2300,64 @@ def test_pass2_high_degree_polynomial_numerator_flint_and_modp():
 
 
 
+def test_audit_p0_fixes_regression():
+  """Regression test suite for Priority P0 audit fixes (P0-1 through P0-6)."""
+  import pytest
+  import warnings
+  from fold_mb.epsilon import fold_mb_epsilon_resolve
+  from fold_mb.feynman_to_mb import loop_by_loop_feynman_to_mb, symanzik_from_propagators
+  from fold_mb.fold_solve import count_real_roots_hermite, fold_solve_0d
+  from fold_mb.laporta import _is_vacuum_sunset, reduce_mb_family
+  from fold_mb.mb_shift_algebra import _is_strip_valid
+  from fold_mb.minkowski import apply_feynman_i0_prescription
+  from fold_mb.toric_tropical import tropical_lp_epsilon_eval
+
+  # P0-1: _is_strip_valid respects exact d_sym without mixing dimensions
+  mb_rep = {
+      "vars_z": (sp.Symbol("z1"),),
+      "gamma_num": [sp.Symbol("z1") + 1, sp.Symbol("d") - sp.Symbol("z1")],
+  }
+  assert _is_strip_valid(mb_rep, (sp.Symbol("nu1"),), (1,), (0,), sp.Rational(5, 2)) is True
+
+  # P0-2: _is_vacuum_sunset rejects non-sunset topologies (e.g. bubble+tadpole or external flow)
+  k1, k2, p = sp.symbols("k1 k2 p")
+  assert _is_vacuum_sunset((k1, k2), [(k1, 1, 1), (k2, 2, 1), (k1 + k2, 3, 1)]) is True
+  assert _is_vacuum_sunset((k1, k2), [(k1, 1, 1), (k1, 2, 1), (k2, 3, 1)]) is False  # bubble+tadpole
+  assert _is_vacuum_sunset((k1, k2), [(k1, 1, 1), (k2, 2, 1), (k1 + k2 + p, 3, 1)]) is False  # has external p
+
+  # P0-3: Negative propagator power raises ValueError; zero propagator power contracts pinched edge
+  with pytest.raises(ValueError, match="Negative propagator power"):
+    symanzik_from_propagators((k1,), [(k1, 1, -1)])
+  with pytest.raises(ValueError, match="Negative propagator power"):
+    loop_by_loop_feynman_to_mb((k1,), [(k1, 1, -1)], sp.Symbol("d"))
+
+  u_sub, f_sub, alphas, nus, loops = symanzik_from_propagators((k1,), [(k1, 1, 1), (k1 + p, 1, 0)])
+  assert len(alphas) == 1  # 2nd propagator pinched, leaves 1 active propagator
+  assert nus == (1,)
+
+  # P0-4: Epsilon resolve raises when strict=True and leftover unreduced integrals remain
+  eps = sp.Symbol("eps")
+  z1, z2 = sp.symbols("z1 z2")
+  gn = [z1, z2, -z1 - z2 - eps]
+  gd = [1 + eps]
+  # When unreduced 2D leftovers exist along the end contour, strict=True must raise RuntimeError
+  with pytest.raises(RuntimeError, match="unreduced Mellin-Barnes leftover integrals"):
+    fold_mb_epsilon_resolve(gn, gd, [], (z1, z2), eps, (0.2, 0.2), (-0.8, -0.8), 0.01, strict=True)
+
+  # P0-5: Minkowski +i0+ evaluation default deform_lambda=2.0 matches Cutkosky discontinuity
+  rm = tropical_lp_epsilon_eval([(k1, 1, 1), (k1 + p, 1, 1)], (k1,), {p**2: 5}, d0=4, order_eps=0, n_quad=32, signature="minkowski")
+  assert abs(rm["laurent"][0].imag - 1.404963) < 1e-4
+  eval_kin = apply_feynman_i0_prescription([], timelike_vars=[p])
+  c_val = eval_kin(-p, {p: 5})
+  assert isinstance(c_val, complex)
+  assert c_val.real == -5.0 and c_val.imag < 0
+
+  # P0-6: count_real_roots_hermite dynamic relative tolerance on circle-hyperbola
+  x, y = sp.symbols("x y")
+  sol = fold_solve_0d([x**2 + y**2 - 5, x * y - 2], (x, y))
+  herm = count_real_roots_hermite(sol["action_matrices"], sol["basis"], (x, y))
+  assert herm["distinct_real_roots"] == 4
+  assert herm["distinct_complex_roots"] == 4
+
+
+

@@ -757,16 +757,21 @@ def count_real_roots_hermite(
         bm = mk if bm is eye else (bm @ mk)
     b_mats.append(bm)
 
+  # Accelerated O(N^2) trace-form construction: H_{ij} = sum_k (M_{b_i})_{k, j} * tr(M_{b_k})
+  traces = np.array([float(np.trace(bm)) for bm in b_mats], dtype=np.float64)
   h_mat = np.zeros((b_size, b_size), dtype=np.float64)
   for i in range(b_size):
-    for j in range(i, b_size):
-      val = float(np.trace(b_mats[i] @ b_mats[j]))
-      h_mat[i, j] = val
-      h_mat[j, i] = val
+    bm_i = b_mats[i]
+    for j in range(b_size):
+      h_mat[i, j] = float(np.dot(bm_i[:, j], traces))
 
+  h_mat = 0.5 * (h_mat + h_mat.T)
   eigs = np.linalg.eigvalsh(h_mat)
-  n_pos = int(np.sum(eigs > tol))
-  n_neg = int(np.sum(eigs < -tol))
+  max_abs_eig = float(np.max(np.abs(eigs))) if len(eigs) > 0 else 1.0
+  dyn_tol = max(tol * 1e-4, max_abs_eig * np.finfo(np.float64).eps * b_size * 20.0)
+
+  n_pos = int(np.sum(eigs > dyn_tol))
+  n_neg = int(np.sum(eigs < -dyn_tol))
   return {
       "distinct_complex_roots": n_pos + n_neg,
       "distinct_real_roots": n_pos - n_neg,

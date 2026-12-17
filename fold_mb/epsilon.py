@@ -1,4 +1,5 @@
 import time
+import warnings
 from itertools import product
 import sympy as sp
 
@@ -550,6 +551,7 @@ def fold_mb_epsilon_resolve(
     max_pole_shift=2,
     order_eps=0,
     return_leftovers=False,
+    strict=False,
 ):
   """Arbitrary-r FOLD-MB Axiom I + Axiom IV epsilon -> 0 pinch resolution & Laurent expansion.
 
@@ -631,6 +633,15 @@ def fold_mb_epsilon_resolve(
       unreduced_leftovers.append(
           ([h.subs(delta, 0) for h in gn], [d.subs(delta, 0) for d in gd], kf, pf.subs(delta, 0), fv, fe)
       )
+
+  if unreduced_leftovers:
+    msg = (
+        f"fold_mb_epsilon_resolve: {len(unreduced_leftovers)} unreduced Mellin-Barnes leftover integrals "
+        "remain along the end contour; the returned Laurent series contains only extracted residue poles."
+    )
+    if strict:
+      raise RuntimeError(msg)
+    warnings.warn(msg, UserWarning, stacklevel=2)
 
   # Step 1: Take ghost regulator limit delta -> 0 FIRST (all negative powers of delta must cancel)
   tot_delta = {}

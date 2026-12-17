@@ -328,6 +328,26 @@ def _solve_sparse_laporta_system(
       reductions[tgt] = sub_reductions[("J",) + t_nu]
   return reductions
 
+def _is_vacuum_sunset(loop_momenta, propagators):
+  """Check if propagators form a genuine 2-loop 3-mass vacuum sunset topology."""
+  if len(loop_momenta) != 2 or len(propagators) != 3:
+    return False
+  k1, k2 = loop_momenta
+  loop_set = {k1, k2}
+  q_list = [sp.expand(p[0]) for p in propagators]
+  if any(q.free_symbols - loop_set for q in q_list):
+    return False
+  coeffs = []
+  for q in q_list:
+    c1 = q.coeff(k1, 1)
+    c2 = q.coeff(k2, 1)
+    if sp.expand(q - c1 * k1 - c2 * k2) != 0:
+      return False
+    coeffs.append((int(c1), int(c2)))
+  abs_coeffs = sorted(tuple(sorted((abs(c1), abs(c2)))) for c1, c2 in coeffs)
+  return abs_coeffs == [(0, 1), (0, 1), (1, 1)]
+
+
 def reduce_mb_family(
     loop_momenta,
     propagators,
@@ -353,22 +373,27 @@ def reduce_mb_family(
   E = len(propagators)
 
   if (
-      len(loop_momenta) == 2
-      and E == 3
+      _is_vacuum_sunset(loop_momenta, propagators)
       and not kin_subs
       and all(p[1] != 0 for p in propagators)
       and len({p[1] for p in propagators}) == 3
   ):
     m_vals = tuple(p[1] for p in propagators)
-    red, n_eq, n_unk, t_gen, t_solve = build_and_solve_sunset_laporta(
-        max_extra_dots=max_extra_dots, symbolic=symbolic
-    )
-    m_sub = dict(zip(sp.symbols("m1_sq m2_sq m3_sq"), m_vals))
-    m_sub[sp.Symbol("d")] = d_sym
-    mapped_red = {
-        tgt: {m: sp.factor(c.subs(m_sub)) for m, c in rmap.items()}
-        for tgt, rmap in red.items()
-    }
+    if symbolic:
+      red, n_eq, n_unk, t_gen, t_solve = build_and_solve_sunset_laporta(
+          max_extra_dots=max_extra_dots, symbolic=True
+      )
+      m_sub = dict(zip(sp.symbols("m1_sq m2_sq m3_sq"), m_vals))
+      m_sub[sp.Symbol("d")] = d_sym
+      mapped_red = {
+          tgt: {m: sp.factor(c.subs(m_sub)) for m, c in rmap.items()}
+          for tgt, rmap in red.items()
+      }
+    else:
+      red, n_eq, n_unk, t_gen, t_solve = build_and_solve_sunset_laporta(
+          max_extra_dots=max_extra_dots, symbolic=False, d_val=d_sym, mass2_vals=m_vals
+      )
+      mapped_red = red
     return mapped_red, list(MASTERS), n_eq, n_unk, t_gen, t_solve
 
   nu_syms = tuple(

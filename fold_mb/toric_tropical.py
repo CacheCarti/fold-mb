@@ -1041,12 +1041,13 @@ def tropical_lp_epsilon_eval(
     order_eps: int = 0,
     n_quad: int = 16,
     signature: str = "euclidean",
-    deform_lambda: float = 0.35,
+    deform_lambda: float = 2.0,
 ) -> Dict[str, object]:
   """Phase 1 Toric/Tropical FOLD Lee-Pomeransky epsilon-expander (Euclidean & Minkowskian +i0^+).
 
   Citing Kaneko-Ueda (2010) and Borinsky (feyntrop, 2023).
   """
+  import warnings
   from .feynman_to_mb import symanzik_from_propagators
 
   sig = signature.lower()
@@ -1098,6 +1099,13 @@ def tropical_lp_epsilon_eval(
         "signature": sig,
         "references": "Kaneko-Ueda (2010); Borinsky feyntrop (2023)",
     }
+
+  if sig == "minkowski" and deform_lambda < 1.0:
+    warnings.warn(
+        f"deform_lambda={deform_lambda} in Minkowski signature may lead to under-resolved contour deformation near pinch surfaces; deform_lambda >= 2.0 recommended.",
+        UserWarning,
+        stacklevel=2,
+    )
 
   f_terms = [(tuple(int(e) for e in m), float(sp.N(c))) for m, c in sp.Poly(f_poly, *alphas).terms() if c != 0]
   u_terms = [(tuple(int(e) for e in m), float(sp.N(c))) for m, c in sp.Poly(u_poly, *alphas).terms() if c != 0]

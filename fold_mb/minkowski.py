@@ -35,7 +35,7 @@ def apply_feynman_i0_prescription(kin_factors, timelike_vars=None, tiny_imag=1e-
     if imag_sign == 0.0:
       # Default causal convention: m^2 - i0+ => negative (-s - i0+) has -i0+
       imag_sign = -1.0
-    return (base_val.real, -1 if imag_sign < 0 else 1)
+    return complex(base_val.real, -tiny_imag if imag_sign < 0 else tiny_imag)
 
   return eval_base_complex
 

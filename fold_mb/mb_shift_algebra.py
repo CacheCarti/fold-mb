@@ -292,8 +292,8 @@ def mb_operator_ratio(mb_rep, nu_syms, dnu, dz, seed=None):
 
   return kin_pref, scalar_den_pref, poly_num, unique_denoms, init_m
 
-def _is_strip_valid(mb_rep, nu_syms, target_nu, dz, d_sym):
-  """Check if contour translation dz stays inside a valid convergence strip."""
+def _is_strip_valid(mb_rep, nu_syms, target_nu, dz, d_sym, base_eta=None):
+  """Check if contour translation dz stays inside a valid convergence strip on a common contour."""
   if all(v == 0 for v in dz):
     return True
   from .minkowski import find_valid_mb_contour
@@ -304,21 +304,32 @@ def _is_strip_valid(mb_rep, nu_syms, target_nu, dz, d_sym):
   shift_map = {z: z + s for z, s in zip(vars_z, dz)}
   g_both = g_nu + [g.subs(shift_map) for g in g_nu]
   free_extra = set().union(*(g.free_symbols for g in g_both)) - set(vars_z) - ({d_sym} if d_sym is not None else set())
-  extra_sub = {s: sp.Rational(1, 3) for s in free_extra}
+  sub = {s: sp.Rational(1, 3) for s in free_extra}
 
-  for dv in (sp.Rational(5, 2), sp.Rational(3, 2), sp.Rational(1, 2), sp.Rational(7, 2), sp.Rational(-3, 2), sp.Rational(-7, 2), sp.Rational(-11, 2)):
-    sub = dict(extra_sub)
-    if d_sym is not None:
-      sub[d_sym] = dv
-    try:
-      find_valid_mb_contour(g_both, vars_z, sub)
-      return True
-    except Exception:
-      continue
-  return False
+  # Use caller's exact dimension if provided/numeric, or a single standard probe
+  if d_sym is not None and (isinstance(d_sym, (sp.Rational, sp.Integer)) or getattr(d_sym, "is_number", False)):
+    sub[d_sym] = d_sym
+  elif d_sym is not None:
+    sub[d_sym] = sp.Rational(5, 2)
+
+  if base_eta is not None:
+    eta_eval = dict(zip(vars_z, base_eta))
+    eta_shift = {z: base_eta[i] + dz[i] for i, z in enumerate(vars_z)}
+    for g in g_nu:
+      v0 = float(sp.re(g.subs(sub).subs(eta_eval)))
+      v1 = float(sp.re(g.subs(sub).subs(eta_shift)))
+      if v0 <= 1e-4 or v1 <= 1e-4:
+        return False
+    return True
+
+  try:
+    find_valid_mb_contour(g_both, vars_z, sub)
+    return True
+  except Exception:
+    return False
 
 
-def _eval_1d_strip_residue(mb_rep, nu_syms, target_nu, dz, d_sym):
+def _eval_1d_strip_residue(mb_rep, nu_syms, target_nu, dz, d_sym, base_eta=None):
   """Analytically evaluate exact Cauchy residue when 1D shift dz crosses simple integer poles."""
   vars_z = tuple(mb_rep["vars_z"])
   if len(vars_z) != 1 or abs(dz[0]) != 1:
@@ -332,44 +343,44 @@ def _eval_1d_strip_residue(mb_rep, nu_syms, target_nu, dz, d_sym):
   if pref == 0 or pref in (sp.zoo, sp.nan):
     return False, sp.Integer(0)
 
-  d_checks = [sp.Rational(5, 2), sp.Rational(39, 10)] if d_sym is not None else [None]
-  poles_sets = []
-  for dv in d_checks:
-    sub_d = {d_sym: dv} if (d_sym is not None and dv is not None) else {}
-    left_max, right_min = -1e9, 1e9
-    g_d = [x.subs(sub_d) for x in g_num]
-    for g in g_d:
-      c = float(g.coeff(z1))
-      p0 = float(-g.subs(z1, 0) / c)
-      if c > 0:
-        left_max = max(left_max, p0)
-      elif c < 0:
-        right_min = min(right_min, p0)
-    if left_max >= right_min:
-      return False, sp.Integer(0)
-    if dz[0] < 0:
-      eta0 = right_min - 0.05 if (right_min - left_max) > 0.1 else 0.5 * (left_max + right_min)
-    else:
-      eta0 = left_max + 0.05 if (right_min - left_max) > 0.1 else 0.5 * (left_max + right_min)
-    eta1 = eta0 + dz[0]
-    lo, hi = min(eta0, eta1), max(eta0, eta1)
-
-    crossed = []
-    for idx, g in enumerate(g_num):
-      gd = g.subs(sub_d)
-      c = float(gd.coeff(z1))
-      p0 = float(-gd.subs(z1, 0) / c)
-      for k in range(4):
-        zp_num = p0 - k / c
-        if lo < zp_num < hi:
-          zp_sym = sp.cancel((-g_num[idx].subs(z1, 0) - k) / g_num[idx].coeff(z1))
-          crossed.append((idx, k, zp_sym, 1 if c > 0 else -1))
-    poles_sets.append(crossed)
-
-  if len(poles_sets) == 2 and [(x[0], x[1]) for x in poles_sets[0]] != [(x[0], x[1]) for x in poles_sets[1]]:
+  dv = d_sym if (d_sym is not None and getattr(d_sym, "is_number", False)) else sp.Rational(5, 2)
+  sub_d = {d_sym: dv} if (d_sym is not None and not getattr(d_sym, "is_number", False)) else {}
+  left_max, right_min = -1e9, 1e9
+  g_d = [x.subs(sub_d) for x in g_num]
+  for g in g_d:
+    c = float(g.coeff(z1))
+    if c == 0:
+      continue
+    p0 = float(-g.subs(z1, 0) / c)
+    if c > 0:
+      left_max = max(left_max, p0)
+    elif c < 0:
+      right_min = min(right_min, p0)
+  if left_max >= right_min:
     return False, sp.Integer(0)
 
-  crossed = poles_sets[0]
+  if base_eta is not None:
+    eta0 = float(base_eta[0])
+  elif dz[0] < 0:
+    eta0 = right_min - 0.05 if (right_min - left_max) > 0.1 else 0.5 * (left_max + right_min)
+  else:
+    eta0 = left_max + 0.05 if (right_min - left_max) > 0.1 else 0.5 * (left_max + right_min)
+  eta1 = eta0 + dz[0]
+  lo, hi = min(eta0, eta1), max(eta0, eta1)
+
+  crossed = []
+  for idx, g in enumerate(g_num):
+    gd = g.subs(sub_d)
+    c = float(gd.coeff(z1))
+    if c == 0:
+      continue
+    p0 = float(-gd.subs(z1, 0) / c)
+    for k in range(4):
+      zp_num = p0 - k / c
+      if lo < zp_num < hi:
+        zp_sym = sp.cancel((-g_num[idx].subs(z1, 0) - k) / g_num[idx].coeff(z1))
+        crossed.append((idx, k, zp_sym, 1 if c > 0 else -1))
+
   if not crossed:
     return True, sp.Integer(0)
 
@@ -463,6 +474,21 @@ def generate_mb_shift_equations(
       dz[k] = sgn
       dzs.append(tuple(dz))
 
+  # Determine common contour eta for the seed at target dimension
+  from .minkowski import find_valid_mb_contour
+  seed_subs = dict(zip(nu_syms, seed))
+  g_seed = [g.subs(seed_subs) for g in mb_rep["gamma_num"]]
+  free_extra = set().union(*(g.free_symbols for g in g_seed)) - set(vars_z) - ({d_sym} if d_sym is not None else set())
+  sub_seed = {s: sp.Rational(1, 3) for s in free_extra}
+  if d_sym is not None and (isinstance(d_sym, (sp.Rational, sp.Integer)) or getattr(d_sym, "is_number", False)):
+    sub_seed[d_sym] = d_sym
+  elif d_sym is not None:
+    sub_seed[d_sym] = sp.Rational(5, 2)
+  try:
+    base_eta = find_valid_mb_contour(g_seed, vars_z, sub_seed)
+  except Exception:
+    base_eta = None
+
   ops = []
   op_boundaries = []
   for dn in dnus:
@@ -471,11 +497,11 @@ def generate_mb_shift_equations(
       if all(v == 0 for v in dz):
         ops.append((dn, dz))
         op_boundaries.append(sp.Integer(0))
-      elif _is_strip_valid(mb_rep, nu_syms, target_nu, dz, d_sym):
+      elif _is_strip_valid(mb_rep, nu_syms, target_nu, dz, d_sym, base_eta=base_eta):
         ops.append((dn, dz))
         op_boundaries.append(sp.Integer(0))
       elif include_boundary_1d and r == 1:
-        ok_res, res_expr = _eval_1d_strip_residue(mb_rep, nu_syms, target_nu, dz, d_sym)
+        ok_res, res_expr = _eval_1d_strip_residue(mb_rep, nu_syms, target_nu, dz, d_sym, base_eta=base_eta)
         if ok_res and res_expr != 0:
           ops.append((dn, dz))
           op_boundaries.append(res_expr)

@@ -135,13 +135,29 @@ def symanzik_from_propagators(
   """
   loop_momenta = tuple(loop_momenta)
   L = len(loop_momenta)
-  E = len(propagators)
-  alphas = sp.symbols(f"alpha_1:{E + 1}")
   kin_subs = kin_subs or {}
+
+  active_props = []
+  for e, p in enumerate(propagators):
+    q_e, m2_e, nu_e = p
+    nu_sp = sp.sympify(nu_e)
+    if nu_sp.is_number and nu_sp < 0:
+      raise ValueError(
+          f"Negative propagator power {nu_e} (scalar numerator / ISP) is not supported in Feynman alpha-representation; use Baikov or tensor reduction."
+      )
+    if nu_sp.is_number and nu_sp == 0:
+      continue
+    active_props.append((q_e, m2_e, nu_e))
+
+  if not active_props:
+    return sp.Integer(1), sp.Integer(1), (), (), 0
+
+  E = len(active_props)
+  alphas = sp.symbols(f"alpha_1:{E + 1}")
 
   Q = sp.Integer(0)
   nus = []
-  for e, (q_e, m2_e, nu_e) in enumerate(propagators):
+  for e, (q_e, m2_e, nu_e) in enumerate(active_props):
     nus.append(nu_e)
     if signature == "euclidean":
       Q += alphas[e] * (q_e ** 2 + m2_e)
@@ -340,7 +356,27 @@ def loop_by_loop_feynman_to_mb(
   kin_subs = kin_subs or {}
   sign_f0 = 1 if signature == "euclidean" else -1
 
-  cur_props = list(propagators)
+  cur_props = []
+  for q_e, m2_e, nu_e in propagators:
+    nu_sp = sp.sympify(nu_e)
+    if nu_sp.is_number and nu_sp < 0:
+      raise ValueError(
+          f"Negative propagator power {nu_e} (scalar numerator / ISP) is not supported in Feynman alpha-representation; use Baikov or tensor reduction."
+      )
+    if nu_sp.is_number and nu_sp == 0:
+      continue
+    cur_props.append((q_e, m2_e, nu_e))
+
+  if not cur_props:
+    return {
+        "gamma_num": [],
+        "gamma_den": [],
+        "kin_factors": [],
+        "vars_z": (),
+        "prefactor": sp.Integer(1),
+        "pruned_vars": [],
+    }
+
   vars_z = []
   gamma_num = []
   gamma_den = []
