@@ -17,6 +17,9 @@ import tempfile
 import time
 import sympy as sp
 
+TMP_DIR = tempfile.gettempdir().replace("\\", "/")
+
+
 from fold_mb import _accel
 from fold_mb.fold_bool import build_multiplier_netlist, verify_arithmetic_circuit_dag
 from fold_mb.fold_det import eagon_northcott_syzygies
@@ -116,7 +119,7 @@ def bench_multiplier_vs_z3():
       lines.append("(check-sat)")
       lines.append("(exit)")
 
-      smt_path = f"/tmp/mult_{bits}.smt2"
+      smt_path = f"{TMP_DIR}/mult_{bits}.smt2"
       with open(smt_path, "w") as f:
         f.write("\n".join(lines) + "\n")
 
@@ -156,9 +159,9 @@ def bench_solve_vs_msolve():
 
   # msolve
   ms_in3 = f"{v3_str}\n0\n" + ",\n".join(str(sp.expand(f)).replace("**", "^") for f in polys3) + ";\n"
-  with open("/tmp/p3.ms", "w") as f:
+  with open(f"{TMP_DIR}/p3.ms", "w") as f:
     f.write(ms_in3)
-  dt_ms3, ms_out3, _, c_ms3 = run_cmd("msolve -v 1 -f /tmp/p3.ms -o /tmp/p3.out", timeout=20)
+  dt_ms3, ms_out3, _, c_ms3 = run_cmd(f"msolve -v 1 -f {TMP_DIR}/p3.ms -o {TMP_DIR}/p3.out", timeout=20)
   ms3_wall = round(dt_ms3, 4) if c_ms3 == 0 else ("TIMEOUT" if dt_ms3 >= 20 else f"ERR({c_ms3})")
   ms3_comp = _parse_msolve_compute(ms_out3, dt_ms3) if c_ms3 == 0 else ms3_wall
 
@@ -171,9 +174,9 @@ ideal G = slimgb(I);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/p3.sing", "w") as f:
+  with open(f"{TMP_DIR}/p3.sing", "w") as f:
     f.write(sing_in3)
-  dt_s3, s3_out, _, c_s3 = run_cmd("Singular -q /tmp/p3.sing", timeout=20)
+  dt_s3, s3_out, _, c_s3 = run_cmd(f"Singular -q {TMP_DIR}/p3.sing", timeout=20)
   s3_val = None
   for l in s3_out.splitlines():
     if "MS:" in l:
@@ -203,9 +206,9 @@ print("MS:" + string(dt)); quit;
 
   # msolve real root count
   ms_ch = "x,y\n0\nx^2+y^2-5,\nx*y-2;\n"
-  with open("/tmp/ch.ms", "w") as f:
+  with open(f"{TMP_DIR}/ch.ms", "w") as f:
     f.write(ms_ch)
-  dt_ms_ch, ms_out_ch, _, c_msch = run_cmd("msolve -v 1 -f /tmp/ch.ms -o /tmp/ch.out", timeout=20)
+  dt_ms_ch, ms_out_ch, _, c_msch = run_cmd(f"msolve -v 1 -f {TMP_DIR}/ch.ms -o {TMP_DIR}/ch.out", timeout=20)
   ms_ch_wall = round(dt_ms_ch, 4) if c_msch == 0 else "N/A"
   ms_ch_comp = _parse_msolve_compute(ms_out_ch, dt_ms_ch) if c_msch == 0 else ms_ch_wall
 
@@ -230,9 +233,9 @@ print("MS:" + string(dt)); quit;
   ]
   v4 = (u0, u1, u2, u3, u4)
   ms_k4 = "u0,u1,u2,u3,u4\n0\n" + ",\n".join(str(sp.expand(f)).replace("**", "^") for f in katsura4) + ";\n"
-  with open("/tmp/k4.ms", "w") as f:
+  with open(f"{TMP_DIR}/k4.ms", "w") as f:
     f.write(ms_k4)
-  dt_ms_k4, ms_out_k4, _, c_mk4 = run_cmd("msolve -v 1 -f /tmp/k4.ms -o /tmp/k4.out", timeout=20)
+  dt_ms_k4, ms_out_k4, _, c_mk4 = run_cmd(f"msolve -v 1 -f {TMP_DIR}/k4.ms -o {TMP_DIR}/k4.out", timeout=20)
   ms_k4_wall = round(dt_ms_k4, 4) if c_mk4 == 0 else ("TIMEOUT" if dt_ms_k4 >= 20 else f"ERR({c_mk4})")
   ms_k4_comp = _parse_msolve_compute(ms_out_k4, dt_ms_k4) if c_mk4 == 0 else ms_k4_wall
 
@@ -268,10 +271,10 @@ def bench_toric_vs_4ti2_and_normaliz():
 0 1 0 0 1 0 0 1 0
 0 0 1 0 0 1 0 0 1
 """
-  with open("/tmp/tab33.mat", "w") as f:
+  with open(f"{TMP_DIR}/tab33.mat", "w") as f:
     f.write(mat_4ti2)
 
-  dt_4ti2_run, _, _, c_4ti2 = run_cmd("4ti2-markov /tmp/tab33", timeout=30)
+  dt_4ti2_run, _, _, c_4ti2 = run_cmd(f"4ti2-markov {TMP_DIR}/tab33", timeout=30)
   val_4ti2_wall = round(dt_4ti2_run, 4) if c_4ti2 == 0 else ">30s (timeout)"
   val_4ti2_comp = _parse_4ti2_compute(dt_4ti2_run) if c_4ti2 == 0 else val_4ti2_wall
 
@@ -297,9 +300,9 @@ cone 2
 1 3
 HilbertSeries
 """
-  with open("/tmp/cone3.in", "w") as f:
+  with open(f"{TMP_DIR}/cone3.in", "w") as f:
     f.write(norm_in)
-  dt_norm_run, _, _, c_norm = run_cmd("normaliz /tmp/cone3.in", timeout=30)
+  dt_norm_run, _, _, c_norm = run_cmd(f"normaliz {TMP_DIR}/cone3.in", timeout=30)
   val_norm = round(dt_norm_run, 4) if c_norm == 0 else ("TIMEOUT" if dt_norm_run >= 30 else f"ERR({c_norm})")
 
   t0 = time.perf_counter()
@@ -324,9 +327,9 @@ cone 3
 7 19 1009
 HilbertSeries
 """
-  with open("/tmp/cone1009.in", "w") as f:
+  with open(f"{TMP_DIR}/cone1009.in", "w") as f:
     f.write(norm_1009)
-  dt_n1009, _, _, c_n1009 = run_cmd("normaliz /tmp/cone1009.in", timeout=20)
+  dt_n1009, _, _, c_n1009 = run_cmd(f"normaliz {TMP_DIR}/cone1009.in", timeout=20)
   val_n1009 = round(dt_n1009, 4) if c_n1009 == 0 else ("TIMEOUT" if dt_n1009 >= 20 else f"ERR({c_n1009})")
 
   t0 = time.perf_counter()
@@ -345,9 +348,9 @@ HilbertSeries
 1 1 1 1
 0 1 2 3
 """
-  with open("/tmp/tc.mat", "w") as f:
+  with open(f"{TMP_DIR}/tc.mat", "w") as f:
     f.write(tc_mat)
-  dt_tc_4ti2, _, _, c_tc4 = run_cmd("4ti2-markov /tmp/tc", timeout=20)
+  dt_tc_4ti2, _, _, c_tc4 = run_cmd(f"4ti2-markov {TMP_DIR}/tc", timeout=20)
   val_tc_4ti2_wall = round(dt_tc_4ti2, 4) if c_tc4 == 0 else ("TIMEOUT" if dt_tc_4ti2 >= 20 else f"ERR({c_tc4})")
   val_tc_4ti2_comp = _parse_4ti2_compute(dt_tc_4ti2) if c_tc4 == 0 else val_tc_4ti2_wall
 
@@ -394,9 +397,9 @@ module S = syz(I);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/det35.sing", "w") as f:
+  with open(f"{TMP_DIR}/det35.sing", "w") as f:
     f.write(sing_det)
-  dt_s_run, s_out, _, c_s = run_cmd("Singular -q /tmp/det35.sing", timeout=20)
+  dt_s_run, s_out, _, c_s = run_cmd(f"Singular -q {TMP_DIR}/det35.sing", timeout=20)
   s_val = "TIMEOUT" if c_s != 0 else None
   if c_s == 0:
     for l in s_out.splitlines():

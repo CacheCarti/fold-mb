@@ -9,8 +9,12 @@ import math
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import sympy as sp
+
+TMP_DIR = tempfile.gettempdir().replace("\\", "/")
+
 
 
 def run_cmd(cmd, timeout=45):
@@ -48,9 +52,9 @@ system("--ticks-per-sec", 1000); int t0 = rtimer;
 list my_pfd = pfd(f, g); int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/s17.sing", "w") as f:
+  with open(f"{TMP_DIR}/s17.sing", "w") as f:
     f.write(sing_code17)
-  dt_s17_run, s17_out, _, c17 = run_cmd("Singular -q /tmp/s17.sing", timeout=20)
+  dt_s17_run, s17_out, _, c17 = run_cmd(f"Singular -q {TMP_DIR}/s17.sing", timeout=20)
   dt_s17 = None
   for l in s17_out.splitlines():
     if "MS:" in l:
@@ -99,9 +103,9 @@ system("--ticks-per-sec", 1000); int t0 = rtimer;
 list my_pfd = pfd(f, g); int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/s03.sing", "w") as f:
+  with open(f"{TMP_DIR}/s03.sing", "w") as f:
     f.write(sing_code03)
-  dt_s03_run, s03_out, _, c03 = run_cmd("Singular -q /tmp/s03.sing", timeout=45)
+  dt_s03_run, s03_out, _, c03 = run_cmd(f"Singular -q {TMP_DIR}/s03.sing", timeout=45)
   dt_s03 = None
   for l in s03_out.splitlines():
     if "MS:" in l:
@@ -152,9 +156,9 @@ system("--ticks-per-sec", 1000); int t0 = rtimer;
 list my_pfd = pfd(f, g); int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/s75.sing", "w") as f:
+  with open(f"{TMP_DIR}/s75.sing", "w") as f:
     f.write(sing_code75)
-  dt_s75_run, s75_out, _, c75 = run_cmd("Singular -q /tmp/s75.sing", timeout=60)
+  dt_s75_run, s75_out, _, c75 = run_cmd(f"Singular -q {TMP_DIR}/s75.sing", timeout=60)
   dt_s75 = ">60s (timeout)" if c75 != 0 else None
   if c75 == 0:
     for l in s75_out.splitlines():
@@ -199,9 +203,9 @@ ideal I = {recip_eqs};
 ideal G = slimgb(I);
 quit;
 """
-  with open("/tmp/s29.sing", "w") as f:
+  with open(f"{TMP_DIR}/s29.sing", "w") as f:
     f.write(sing_code29)
-  dt_s29, _, _, c29 = run_cmd("Singular -q /tmp/s29.sing", timeout=30)
+  dt_s29, _, _, c29 = run_cmd(f"Singular -q {TMP_DIR}/s29.sing", timeout=30)
   s29_val = ">30s (timeout)" if c29 != 0 else round(dt_s29, 4)
 
   out["lhc_29_planes"] = {
@@ -245,9 +249,9 @@ system("--ticks-per-sec", 1000); int t0 = rtimer;
 list my_pfd = pfd(f, g); int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/snl.sing", "w") as f:
+  with open(f"{TMP_DIR}/snl.sing", "w") as f:
     f.write(sing_code_nl)
-  dt_snl_run, snl_out, _, cnl = run_cmd("Singular -q /tmp/snl.sing", timeout=45)
+  dt_snl_run, snl_out, _, cnl = run_cmd(f"Singular -q {TMP_DIR}/snl.sing", timeout=45)
   dt_snl = None
   for l in snl_out.splitlines():
     if "MS:" in l:
@@ -280,9 +284,9 @@ system("--ticks-per-sec", 1000); int t0 = rtimer;
 list my_pfd = pfd(f, g); int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """.replace("**", "^")
-  with open("/tmp/s3b.sing", "w") as f:
+  with open(f"{TMP_DIR}/s3b.sing", "w") as f:
     f.write(sing_3b)
-  dt_s3b_run, s3b_out, _, c3b = run_cmd("Singular -q /tmp/s3b.sing", timeout=30)
+  dt_s3b_run, s3b_out, _, c3b = run_cmd(f"Singular -q {TMP_DIR}/s3b.sing", timeout=30)
   dt_s3b = ">30s (timeout)" if c3b != 0 else None
   if c3b == 0:
     for l in s3b_out.splitlines():
@@ -384,9 +388,9 @@ ideal I = {','.join(gen_dbox)};
 module S = syz(I);
 quit;
 """
-  with open("/tmp/sing_syz_test.sing", "w") as f:
+  with open(f"{TMP_DIR}/sing_syz_test.sing", "w") as f:
     f.write(sing_script_syz)
-  dt_sing_syz, _, _, c_syz = run_cmd("Singular -q /tmp/sing_syz_test.sing", timeout=30)
+  dt_sing_syz, _, _, c_syz = run_cmd(f"Singular -q {TMP_DIR}/sing_syz_test.sing", timeout=30)
   syz_sing_val = ">30s (timeout)" if c_syz != 0 else round(dt_sing_syz, 4)
 
   # Fair apples-to-apples comparison on 2-variable cut polynomial system
@@ -401,9 +405,9 @@ module S = syz(I);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/sing_syz_2v.sing", "w") as f:
+  with open(f"{TMP_DIR}/sing_syz_2v.sing", "w") as f:
     f.write(sing_script_2v)
-  dt_s2v_run, s2v_out, _, c2v = run_cmd("Singular -q /tmp/sing_syz_2v.sing", timeout=10)
+  dt_s2v_run, s2v_out, _, c2v = run_cmd(f"Singular -q {TMP_DIR}/sing_syz_2v.sing", timeout=10)
   dt_s2v = 0.001
   if c2v == 0:
     for l in s2v_out.splitlines():
@@ -505,9 +509,9 @@ module S = syz(M);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/sing_sun_mod.sing", "w") as f:
+  with open(f"{TMP_DIR}/sing_sun_mod.sing", "w") as f:
     f.write(sing_sun_mod)
-  dt_smod_run, smod_out, _, csmod = run_cmd("Singular -q /tmp/sing_sun_mod.sing", timeout=30)
+  dt_smod_run, smod_out, _, csmod = run_cmd(f"Singular -q {TMP_DIR}/sing_sun_mod.sing", timeout=30)
   dt_smod = None
   if csmod == 0:
     for l in smod_out.splitlines():
@@ -527,9 +531,9 @@ module S = syz(I);
 int dt = rtimer - t0;
 print("MS:" + string(dt)); quit;
 """
-  with open("/tmp/sing_sun_syz.sing", "w") as f:
+  with open(f"{TMP_DIR}/sing_sun_syz.sing", "w") as f:
     f.write(sing_sun_syz)
-  dt_ssun_run, ssun_out, _, cssun = run_cmd("Singular -q /tmp/sing_sun_syz.sing", timeout=30)
+  dt_ssun_run, ssun_out, _, cssun = run_cmd(f"Singular -q {TMP_DIR}/sing_sun_syz.sing", timeout=30)
   dt_ssun = ">30s (timeout)" if cssun != 0 else None
   if cssun == 0:
     for l in ssun_out.splitlines():
