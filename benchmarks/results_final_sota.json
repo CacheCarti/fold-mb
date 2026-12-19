@@ -1,79 +1,80 @@
 {
   "tier1_linear_pfd": {
     "entry_17_027": {
-      "fold_mb_sec": 0.0047,
-      "singular_pfd_lib_sec": 0.002,
-      "linapart3_sec": 0.0431,
+      "fold_mb_sec": 0.005,
+      "singular_pfd_lib_sec": 0.02,
+      "linapart3_sec": 0.0659,
       "terms": 1
     },
     "entry_03_089": {
-      "fold_mb_cold_sec": 0.0165,
-      "fold_mb_warm_sec": 0.0126,
-      "singular_pfd_lib_sec": 8.817,
-      "linapart3_sec": 1.85,
+      "fold_mb_cold_sec": 0.0161,
+      "fold_mb_warm_sec": 0.0147,
+      "singular_pfd_lib_sec": 8.826,
+      "linapart3_sec": 1.88,
       "terms": 424,
-      "speedup_vs_singular": 699.0,
-      "speedup_vs_linapart3": 146.7
+      "speedup_vs_singular": 600.2,
+      "speedup_vs_linapart3": 127.8
     },
     "entry_14_075": {
-      "fold_mb_sec": 0.1173,
-      "fold_mb_raw_sec": 0.0543,
+      "fold_mb_sec": 0.1008,
+      "fold_mb_raw_sec": 0.0396,
       "singular_pfd_lib_sec": ">60s (timeout)",
-      "linapart3_sec": 95.26,
+      "linapart3_sec": 87.57,
       "terms": 6559,
-      "speedup_vs_linapart3": 812.1
+      "speedup_vs_linapart3": 868.5
     },
     "lhc_29_planes": {
-      "fold_mb_warm_sec": 0.021,
-      "fold_mb_cold_sec": 0.023,
-      "singular_slimgb_sec": 0.0077,
+      "fold_mb_warm_sec": 0.02,
+      "fold_mb_cold_sec": 0.0232,
+      "singular_slimgb_sec": 0.0093,
       "terms": 34
     }
   },
   "tier2_nonlinear_pfd": {
     "phase3a_splitprime_galois": {
-      "fold_mb_sec": 0.0093,
-      "singular_pfd_lib_sec": 0.013,
+      "fold_mb_sec": 0.0094,
+      "singular_pfd_lib_sec": 0.015,
       "primes_used": 3,
       "terms": 5
     },
     "phase3b_algebraic_matroid": {
-      "fold_mb_sec": 0.2139,
-      "singular_pfd_lib_sec": 0.007,
+      "fold_mb_sec": 0.2236,
+      "singular_pfd_lib_sec": 0.013,
       "case2_peels": 1,
       "resultant_fallbacks": 0,
       "spurious_denoms": 0
     },
     "momentum_twistor_lift": {
-      "fold_mb_sec": 0.0358,
-      "backend": "twistor_class1_nbc",
-      "terms": 2
+      "fold_mb_sec": 0.7016,
+      "backend": "twistor_algebraic_matroid",
+      "terms": 6
     },
     "conic_euler_lift": {
-      "fold_mb_sec": 0.2076,
+      "fold_mb_sec": 0.2784,
       "backend": "euler_algebraic_matroid",
-      "terms": 1
+      "terms": 17
     }
   },
   "tier3_baikov_syzygies": {
     "double_box_mode_a": {
-      "fold_mb_sec": 0.1078,
-      "fold_mb_t_syz": 0.1013,
-      "minimal_syzygies": 4,
+      "fold_mb_sec": 0.1266,
+      "fold_mb_t_syz": 0.1221,
+      "minimal_syzygies": 3,
       "masters": [
         "(1, 1, 1, 1, 1, 1, 1, -1, 0)",
         "(1, 1, 1, 1, 1, 1, 1, 0, 0)"
       ],
-      "singular_syz_sec": ">30s (timeout)"
+      "singular_syz_2v_sec": 0.001,
+      "singular_syz_9v_sec": ">30s (timeout)"
     },
     "double_box_mode_b_desnanot_jacobi": {
-      "fold_mb_sec": 0.6094,
+      "fold_mb_sec": 0.5073,
       "minimal_syzygies": 3,
       "rank_w_cut": 7,
       "circuits": 3
     },
     "pentabox_mode_a": {
-      "fold_mb_sec": 0.241,
+      "fold_mb_sec": 0.3507,
       "minimal_syzygies": 7,
       "masters": [
         "(1, 1, 1, 1, 1, 1, 1, 1, 0, -1, 0)",
@@ -82,24 +83,25 @@
       ]
     },
     "sunrise_mode_b": {
-      "fold_mb_sec": 2.1616,
+      "fold_mb_sec": 2.1705,
       "minimal_syzygies": 29,
-      "singular_syz_sec": 0.002
+      "singular_tangent_module_syz_sec": 0.0,
+      "singular_raw_poly_ideal_syz_sec": 0.002
     }
   },
   "tier4_tropical_lp": {
     "1loop_bubble_euclidean": {
-      "tropical_fold_warm_sec": 0.003,
-      "tropical_fold_cold_sec": 0.0079,
+      "tropical_fold_warm_sec": 0.0031,
+      "tropical_fold_cold_sec": 0.0081,
       "pysecdec_sec": 33.73,
       "laurent": {
         "0": -0.970541,
         "-1": 1.0
       },
-      "speedup_vs_pysecdec_cold": 11101.2
+      "speedup_vs_pysecdec_cold": 10985.2
     },
     "1loop_bubble_minkowski": {
-      "tropical_fold_sec": 0.036,
+      "tropical_fold_sec": 0.0392,
       "laurent": {
         "0": "(0.9923753372953171+1.404963277163153j)",
         "-1": "(1.0000000000000002+2.927345865710862e-17j)"
@@ -107,11 +109,11 @@
       "cutkosky_imag_error": 3.3095500806545886e-07
     },
     "2loop_sunset": {
-      "tropical_fold_sec": 0.0373,
+      "tropical_fold_sec": 0.0282,
       "n_cones": 12,
       "laurent": {
-        "-1": -1.104575,
-        "0": -6.438313,
+        "-1": -1.104074,
+        "0": -6.670137,
         "-2": -3.0
       }
     }

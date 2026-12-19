@@ -1,81 +1,87 @@
 {
   "16bit_wallace": {
     "bits": 16,
-    "n_gates": 1408,
-    "fold_bool_sec": 0.009,
-    "backend": "cpp_core_dag_gate_cone_peel",
+    "n_gates": 1514,
+    "fold_bool_sec": 0.0027,
+    "backend": "fold_macro_compressed_peel",
     "z3_sec": ">5s (timeout)",
     "proven": true,
-    "speedup_vs_z3": 558.3
+    "speedup_vs_z3": 1852.7
   },
   "32bit_wallace": {
     "bits": 32,
-    "n_gates": 5888,
-    "fold_bool_sec": 0.011,
-    "backend": "cpp_core_dag_gate_cone_peel",
+    "n_gates": 6228,
+    "fold_bool_sec": 0.0115,
+    "backend": "fold_macro_compressed_peel",
     "z3_sec": ">5s (timeout)",
     "proven": true,
-    "speedup_vs_z3": 455.6
+    "speedup_vs_z3": 436.6
   },
   "64bit_wallace": {
     "bits": 64,
-    "n_gates": 24064,
-    "fold_bool_sec": 0.0554,
-    "backend": "cpp_core_dag_gate_cone_peel",
+    "n_gates": 25002,
+    "fold_bool_sec": 0.0485,
+    "backend": "fold_macro_compressed_peel",
     "z3_sec": ">5s (timeout)",
     "proven": true,
-    "speedup_vs_z3": 90.3
+    "speedup_vs_z3": 103.0
   },
   "128bit_wallace": {
     "bits": 128,
-    "n_gates": 97280,
-    "fold_bool_sec": 0.2338,
-    "backend": "cpp_core_dag_gate_cone_peel",
+    "n_gates": 99253,
+    "fold_bool_sec": 0.3654,
+    "backend": "fold_macro_compressed_peel",
     "z3_sec": ">5s (infeasible >97k gates)",
     "proven": true,
     "speedup_vs_z3": null
   },
   "3d_pose_steady_state": {
-    "fold_solve_sec": 0.0283,
-    "msolve_sec": 0.0137,
+    "fold_solve_sec": 0.0226,
+    "msolve_wall_sec": 0.0138,
+    "msolve_compute_sec": null,
     "singular_slimgb_sec": 0.0,
     "n_roots": 8,
     "bkk_mixed_volume": 8
   },
   "planar_robot_ik": {
-    "fold_solve_sec": 0.0045,
-    "msolve_sec": 0.0087,
+    "fold_solve_sec": 0.0046,
+    "msolve_wall_sec": 0.009,
+    "msolve_compute_sec": null,
     "distinct_real_roots": 4,
     "bkk_mixed_volume": 4
   },
   "katsura_4": {
-    "fold_solve_sec": 0.1938,
-    "msolve_sec": 0.0102,
+    "fold_solve_sec": 0.1927,
+    "msolve_wall_sec": 0.0105,
+    "msolve_compute_sec": null,
     "n_roots": 16,
     "macaulay_deg": 5
   },
   "contingency_3x3_markov": {
-    "fold_toric_sec": 0.0022,
-    "4ti2_markov_sec": 0.038,
-    "n_moves": 9
+    "fold_toric_sec": 0.0103,
+    "4ti2_markov_wall_sec": 0.0277,
+    "4ti2_markov_compute_sec": 0.0277,
+    "n_moves": 9,
+    "method": "general_pottier_saturation"
   },
   "hilbert_cone_g3": {
     "fold_toric_sec": 0.002,
-    "normaliz_sec": 0.0657,
+    "normaliz_sec": 0.0586,
     "torsion_index": 3
   },
   "barvinok_cone_g1009": {
-    "fold_toric_sec": 0.0208,
-    "normaliz_sec": 0.0077,
+    "fold_toric_sec": 0.0207,
+    "normaliz_sec": 0.0067,
     "n_signed_cones": 17
   },
   "twisted_cubic_markov": {
-    "fold_toric_sec": 0.0005,
-    "4ti2_markov_sec": 0.0129,
+    "fold_toric_sec": 0.0007,
+    "4ti2_markov_wall_sec": 0.0132,
+    "4ti2_markov_compute_sec": 0.0132,
     "n_moves": 3
   },
   "eagon_northcott_3x5_minors2": {
-    "fold_det_sec": 0.0047,
+    "fold_det_sec": 0.0048,
     "singular_syz_sec": 0.001,
     "n_minors": 30,
     "n_syzygies": 80,
