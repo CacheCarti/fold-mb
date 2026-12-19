@@ -302,29 +302,35 @@ print("MS:" + string(dt)); quit;
   print("  [2C] 5-Point Momentum Twistor Lift PFD (Delta_5 = tr5^2 square)...", flush=True)
   from fold_mb.linearizing_lift import momentum_twistor_lift_pfd
   s12, s23, s34, s45, s15 = sp.symbols("s12 s23 s34 s45 s15")
+  tr5_sym = sp.Symbol("tr5")
   t0_tw = time.perf_counter()
-  tw_res = momentum_twistor_lift_pfd(s12 + s23, [s12, s23, s45, s15], (s12, s23, s34, s45, s15), verify=True)
+  tw_res = momentum_twistor_lift_pfd(s12 + s45, [s12, s23, s45, tr5_sym, s15], (s12, s23, s34, s45, s15), verify=True)
   dt_tw = time.perf_counter() - t0_tw
   out["momentum_twistor_lift"] = {
       "fold_mb_sec": round(dt_tw, 4),
       "backend": tw_res["backend"],
       "terms": len(tw_res["terms"]),
   }
-  print(f"       -> fold-mb Twistor Lift: {dt_tw:.4f}s ({tw_res['backend']})", flush=True)
+  print(f"       -> fold-mb Twistor Lift: {dt_tw:.4f}s ({tw_res['backend']}, {len(tw_res['terms'])} terms)", flush=True)
 
   # --- 2D: r=4 Conic Stereographic Euler Lift ---
   print("  [2D] r=4 Conic Stereographic Euler Lift...", flush=True)
   from fold_mb.linearizing_lift import conic_stereographic_lift_pfd
-  z, w = sp.symbols("z w")
+  x, y, z, w = sp.symbols("x y z w")
+  C1 = x**2 - 1
+  D1 = x - y
+  D2 = y - z
+  D3 = z - w
+  D4 = w - 2
   t0_eu = time.perf_counter()
-  eu_res = conic_stereographic_lift_pfd(x + w, [x**2 + y*z + w, x - y, y - z], (x, y, z, w), x, x**2 + y*z + w, verify=True)
+  eu_res = conic_stereographic_lift_pfd(x, [C1, D1, D2, D3, D4], (x, y, z, w), x, C1, verify=True)
   dt_eu = time.perf_counter() - t0_eu
   out["conic_euler_lift"] = {
       "fold_mb_sec": round(dt_eu, 4),
       "backend": eu_res["backend"],
       "terms": len(eu_res["terms"]),
   }
-  print(f"       -> fold-mb Conic Euler Lift: {dt_eu:.4f}s ({eu_res['backend']})", flush=True)
+  print(f"       -> fold-mb Conic Euler Lift: {dt_eu:.4f}s ({eu_res['backend']}, {len(eu_res['terms'])} terms)", flush=True)
 
   return out
 
@@ -482,9 +488,33 @@ print("MS:" + string(dt)); quit;
   )
   dt_sun = time.perf_counter() - t0_sun
 
-  # Singular syz(I) on 2-loop 3-mass sunrise Baikov ideal
+  # Singular syz on 2-loop 3-mass sunrise: (1) properly posed tangent-vector module, (2) raw polynomial ideal
   zv_sun = [z1, z2, z3, z4, z5]
-  b_sun = sp.expand(g_sun.subs({s: 11, m1: 2, m2: 3, m3: 5}).det())
+  psub_sun = {s: 11, m1: 2, m2: 3, m3: 5}
+  from fold_mb.nonlinear import baikov_tangent_vectors
+  tg_sun = baikov_tangent_vectors(g_sun, (z1, z2, z3, z4, z5), 2)
+  mod_gens = []
+  for _, vec, _ in tg_sun:
+    comp_s = [str(sp.expand(x.subs(psub_sun))).replace("**", "^") for x in vec]
+    mod_gens.append(f"vector({','.join(comp_s)})")
+  sing_sun_mod = f"""
+ring R = 0, (z1,z2,z3,z4,z5), dp;
+module M = {','.join(mod_gens)};
+system("--ticks-per-sec", 1000); int t0 = rtimer;
+module S = syz(M);
+int dt = rtimer - t0;
+print("MS:" + string(dt)); quit;
+"""
+  with open("/tmp/sing_sun_mod.sing", "w") as f:
+    f.write(sing_sun_mod)
+  dt_smod_run, smod_out, _, csmod = run_cmd("Singular -q /tmp/sing_sun_mod.sing", timeout=30)
+  dt_smod = None
+  if csmod == 0:
+    for l in smod_out.splitlines():
+      if "MS:" in l:
+        dt_smod = float(l.split(":")[1].strip()) / 1000.0
+
+  b_sun = sp.expand(g_sun.subs(psub_sun).det())
   db_sun = [sp.diff(b_sun, z) for z in zv_sun]
   gen_sun = [_to_sing(zv_sun[i] * db_sun[i], zv_sun) for i in range(3)] + [
       _to_sing(db_sun[3], zv_sun), _to_sing(db_sun[4], zv_sun), _to_sing(b_sun, zv_sun)
@@ -509,9 +539,10 @@ print("MS:" + string(dt)); quit;
   out["sunrise_mode_b"] = {
       "fold_mb_sec": round(dt_sun, 4),
       "minimal_syzygies": r_sun["n_syzygies"],
-      "singular_syz_sec": dt_ssun,
+      "singular_tangent_module_syz_sec": dt_smod,
+      "singular_raw_poly_ideal_syz_sec": dt_ssun,
   }
-  print(f"       -> fold-mb Mode B Sunrise: {dt_sun:.4f}s ({r_sun['n_syzygies']} minimal syz) | Singular syz: {dt_ssun}s", flush=True)
+  print(f"       -> fold-mb Mode B Sunrise: {dt_sun:.4f}s ({r_sun['n_syzygies']} minimal syz) | Singular tangent: {dt_smod}s, raw: {dt_ssun}s", flush=True)
 
   return out
 

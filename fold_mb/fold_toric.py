@@ -193,10 +193,15 @@ def dual_cone_lattice_hilbert(
 def markov_basis_contingency(
     row_sums: int,
     col_sums: int,
+    method: str = "general",
 ) -> Dict[str, object]:
   """Construct the exact Markov basis for a row_sums x col_sums contingency table in Z^n.
 
-  Uses pure-integer FOLD LLL lattice basis + 2x2 basic moves (zero polynomial Groebner).
+  Parameters:
+      row_sums: Number of table rows.
+      col_sums: Number of table columns.
+      method: 'general' (Pottier-DiBiase algorithmic saturation via general_markov_basis)
+              or 'closed_form' (direct 2x2 Diaconis-Sturmfels moves).
   """
   n_vars = row_sums * col_sums
   # Marginal constraint matrix A: row_sums + col_sums constraints
@@ -211,6 +216,17 @@ def markov_basis_contingency(
     for r in range(row_sums):
       row[r * col_sums + c] = 1
     a_mat.append(row)
+
+  if method == "general":
+    res_gen = general_markov_basis(a_mat)
+    lat = toric_lattice_basis(a_mat)
+    return {
+        "markov_basis": res_gen["markov_basis"],
+        "n_moves": res_gen["n_moves"],
+        "lll_basis": lat["basis"],
+        "nullity": lat["nullity"],
+        "method": "general_pottier_saturation",
+    }
 
   lat = toric_lattice_basis(a_mat)
   # Basic 2x2 table moves form the exact minimal Markov basis for 2-way tables
@@ -231,6 +247,7 @@ def markov_basis_contingency(
       "n_moves": len(moves),
       "lll_basis": lat["basis"],
       "nullity": lat["nullity"],
+      "method": "closed_form_2x2",
   }
 
 

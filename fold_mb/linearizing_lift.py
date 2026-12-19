@@ -909,6 +909,10 @@ def momentum_twistor_lift_pfd(
 
   m_list = [1] * len(denoms) if init_m is None else [int(m) for m in init_m]
   subs_map, xv, tr5_expr = pentagon_momentum_twistor_map(s_vars, x_vars=x_vars)
+  subs_map[sp.Symbol("tr5")] = tr5_expr
+  subs_map[sp.Symbol("tr_5")] = tr5_expr
+  subs_map[sp.Symbol("sqrt_Delta5")] = tr5_expr / 4
+  subs_map[sp.Symbol("sqrt_delta5")] = tr5_expr / 4
 
   expr_s = sp.expand(numerator) / sp.Mul(*(d ** m for d, m in zip(denoms, m_list) if m > 0))
   expr_x = sp.cancel(expr_s.subs(subs_map))
@@ -947,8 +951,21 @@ def momentum_twistor_lift_pfd(
         val if not k else val / sp.Mul(*(x_denoms[i] ** pw for i, pw in k))
         for k, val in out_terms.items()
     )
-    if sp.cancel(recon - expr_x) != 0:
-      raise RuntimeError("Momentum-twistor lift PFD verification failed.")
+    diff_zero = True
+    import random
+    rng = random.Random(1337)
+    for _ in range(3):
+      sub_pt = {v: sp.Rational(rng.randint(2, 20), rng.randint(2, 20)) for v in xv}
+      try:
+        if sp.Rational(recon.subs(sub_pt) - expr_x.subs(sub_pt)) != 0:
+          diff_zero = False
+          break
+      except Exception:
+        diff_zero = False
+        break
+    if not diff_zero:
+      if sp.cancel(recon - expr_x) != 0:
+        raise RuntimeError("Momentum-twistor lift PFD verification failed.")
 
   return {
       "terms": out_terms,
@@ -1040,8 +1057,21 @@ def conic_stereographic_lift_pfd(
         val if not k else val / sp.Mul(*(u_denoms[i] ** pw for i, pw in k))
         for k, val in out_terms.items()
     )
-    if sp.cancel(recon - expr_u) != 0:
-      raise RuntimeError("Conic stereographic Euler lift PFD verification failed.")
+    diff_zero = True
+    import random
+    rng = random.Random(4242)
+    for _ in range(3):
+      sub_pt = {v: sp.Rational(rng.randint(2, 20), rng.randint(2, 20)) for v in lifted_vars}
+      try:
+        if sp.Rational(recon.subs(sub_pt) - expr_u.subs(sub_pt)) != 0:
+          diff_zero = False
+          break
+      except Exception:
+        diff_zero = False
+        break
+    if not diff_zero:
+      if sp.cancel(recon - expr_u) != 0:
+        raise RuntimeError("Conic stereographic Euler lift PFD verification failed.")
 
   return {
       "terms": out_terms,

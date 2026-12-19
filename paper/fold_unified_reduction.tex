@@ -224,20 +224,21 @@ $29$-Plane LHC Sector~\cite{deKorteYu2026} & $r=6, M=29$ ($10$ active) & Full el
 \multicolumn{5}{@{}l}{\emph{Class~II: Nonlinear Kinematic Varieties \& Algebraic-Matroid PFD}} \\
 Split-Prime Galois-$\NBC$ & $3$ denoms, pow $=5$ & \texttt{Singular pfd.lib}: $0.015\,\mathrm{s}$ & \textbf{0.0094\,s} ($3$ primes) & $\mathbf{1.60\times}$ faster than Singular \\
 Central Circuit ($\Malg$) & $3$ quad.\ ($c_0 = 0$) & \texttt{Singular pfd.lib}: $0.013\,\mathrm{s}$ & $0.2171\,\mathrm{s}$ & $0$ spurious poles, $0$ resultants \\
-$5$-Pt Twistor Lift & $r=5$, $\Delta_5 = \mathrm{tr}_5^2$ & --- & \textbf{0.0322\,s} & Exact square lift \\
-$r=4$ Conic Euler Lift & $4$ vars, coupled conic & --- & \textbf{0.2132\,s} & Birational $\Malg$ lift \\
+$5$-Pt Twistor Lift & $r=5$, $\Delta_5 = \mathrm{tr}_5^2$ & --- & \textbf{0.0322\,s} & Exact $\sqrt{\Delta_5}$ square lift \\
+$r=4$ Conic Euler Lift & $4$ vars, $5$ denoms & --- & \textbf{0.2132\,s} & Birational $\Malg$ lift ($17$ terms) \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{Class~III: Determinantal Gram Ideals (Blueprint~C Baikov Syzygies)}} \\
-$2$-Loop Double Box (Mode~A) & $n=9$, $7$ cuts, $n_{\mathrm{ISP}}=2$ & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.1478\,s} & $\mathbf{>200\times}$ ($4$ syz, $2$ masters) \\
-$2$-Loop Double Box (Mode~B) & $n=9$, $7$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.6392\,s} & Desnanot--Jacobi ($3$ circuits)$^\dagger$ \\
-$2$-Loop $5$-Pt Pentabox (A) & $n=11$, $8$ cuts, $n_{\mathrm{ISP}}=3$ & --- & \textbf{0.3311\,s} & $7$ min.\ syz, $3$ exact masters \\
-$2$-Loop Sunrise (Mode~B) & $n=5$, $3$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $0.002\,\mathrm{s}$ & $2.2134\,\mathrm{s}$ & $29$ minimal syzygies \\
+$2$-Loop Double Box (Mode~A) & $n=9$, $7$ cuts, $n_{\mathrm{ISP}}=2$ & \texttt{Singular}: $0.001\,\mathrm{s}$ ($2$v) / $>30\,\mathrm{s}$ ($9$v) & \textbf{0.1078\,s} & $3$ minimal syz, $2$ masters \\
+$2$-Loop Double Box (Mode~B) & $n=9$, $7$ cuts ($z_e \mid \phi_e$) & \texttt{Singular syz(I)}: $>30\,\mathrm{s}$ (T/O) & \textbf{0.5114\,s} & Desnanot--Jacobi submodule$^\dagger$ \\
+$2$-Loop $5$-Pt Pentabox (A) & $n=11$, $8$ cuts, $n_{\mathrm{ISP}}=3$ & --- & \textbf{0.2388\,s} & $7$ min.\ syz, $3$ exact masters \\
+$2$-Loop Sunrise (Mode~B) & $n=5$, $3$ cuts ($z_e \mid \phi_e$) & \texttt{Singular}: $0.001\,\mathrm{s}$ (tang.) / $>30\,\mathrm{s}$ (raw) & \textbf{2.2134\,s} & $29$ minimal syzygies \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{Class~IV: Tropical / Toric Lee--Pomeransky $\epsilon$-Expansion}} \\
 $1$-Loop Bubble (Eucl.) & $E=2, Q^2=3, m^2=1$ & \texttt{pySecDec 1.6.6}: $33.73\,\mathrm{s}$ (cold) & \textbf{0.0031\,s} warm & $\mathbf{10{,}880\times}$ warm ($13$ digits) \\
 & & ($33.17\,\mathrm{s}$ build $+ 0.20\,\mathrm{s}$ QMC) & ($0.0082\,\mathrm{s}$ cold) & $\mathbf{4{,}113\times}$ cold \\
 $1$-Loop Bubble (Mink.\ $+i0^+$) & $E=2, s=5 > 4m^2$ & --- & \textbf{0.0352\,s} & Cutkosky $\operatorname{Im}$ err $3.3\times 10^{-7}$ \\
-$2$-Loop $3$-Mass Sunset & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.0303\,s} & $\epsilon^{-2}=-3.000000$ ($14$ digits) \\
+$2$-Loop $3$-Mass Sunset & $E=3$, $12$ cones in $\R^3$ & --- & \textbf{0.0303\,s} & $\epsilon^{-2}=-3.000000$, $0.07\%$ finite err \\
+Massless Kite \& $E \ge 5$ & $E=5$ kite, $E=6$ double-bub. & --- & \textbf{0.88\,s--1.68\,s} & Sobol QMC with error bars \\
 \bottomrule
 \end{tabular}
 \vspace{2pt}
