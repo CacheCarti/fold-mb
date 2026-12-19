@@ -235,8 +235,9 @@ def _gate_boolean_poly_z(op: str, inputs: Sequence[int]) -> Dict[int, int]:
 
 
 def _detect_adder_macros(gates: Sequence[Tuple[str, int, Tuple[int, ...]]]):
-  """Automatically identify Full-Adder and Half-Adder macro patterns from gate netlists."""
+  """Automatically identify Full-Adder and Half-Adder macro patterns from gate netlists in O(N)."""
   xor_by_ins: Dict[FrozenSet[int], int] = {}
+  xor_by_var: Dict[int, List[Tuple[FrozenSet[int], int]]] = {}
   and_by_ins: Dict[FrozenSet[int], int] = {}
   or_by_ins: Dict[FrozenSet[int], int] = {}
 
@@ -245,6 +246,9 @@ def _detect_adder_macros(gates: Sequence[Tuple[str, int, Tuple[int, ...]]]):
     op_u = op.upper()
     if op_u == "XOR":
       xor_by_ins[in_key] = out_v
+      if len(in_key) == 2:
+        for iv in in_key:
+          xor_by_var.setdefault(iv, []).append((in_key, out_v))
     elif op_u == "AND":
       and_by_ins[in_key] = out_v
     elif op_u in ("OR", "NOR"):
@@ -257,23 +261,22 @@ def _detect_adder_macros(gates: Sequence[Tuple[str, int, Tuple[int, ...]]]):
   # t1 = XOR(x, y), c1 = AND(x, y)
   # s = XOR(t1, cin), c2 = AND(t1, cin)
   # cout = OR(c1, c2)
-  for in_xy, t1 in list(xor_by_ins.items()):
+  for in_xy, t1 in xor_by_ins.items():
     if len(in_xy) != 2:
       continue
-    x, y = list(in_xy)
+    x, y = tuple(in_xy)
     c1 = and_by_ins.get(in_xy)
     if c1 is None:
       continue
-    for in_t1_cin, s in xor_by_ins.items():
-      if t1 in in_t1_cin and len(in_t1_cin) == 2:
-        cin = next(v for v in in_t1_cin if v != t1)
-        c2 = and_by_ins.get(in_t1_cin)
-        if c2 is not None:
-          c_pair = frozenset({c1, c2})
-          cout = or_by_ins.get(c_pair)
-          if cout is not None:
-            macros.append(("FA", s, cout, x, y, cin))
-            consumed.update([t1, s, c1, c2, cout])
+    for in_t1_cin, s in xor_by_var.get(t1, ()):
+      cin = next(v for v in in_t1_cin if v != t1)
+      c2 = and_by_ins.get(in_t1_cin)
+      if c2 is not None:
+        c_pair = frozenset({c1, c2})
+        cout = or_by_ins.get(c_pair)
+        if cout is not None:
+          macros.append(("FA", s, cout, x, y, cin))
+          consumed.update((t1, s, c1, c2, cout))
 
   # Detect Half Adders:
   # s = XOR(x, y), c = AND(x, y)
@@ -282,9 +285,9 @@ def _detect_adder_macros(gates: Sequence[Tuple[str, int, Tuple[int, ...]]]):
       continue
     c = and_by_ins.get(in_xy)
     if c is not None and c not in consumed:
-      x, y = list(in_xy)
+      x, y = tuple(in_xy)
       macros.append(("HA", s, c, x, y))
-      consumed.update([s, c])
+      consumed.update((s, c))
 
   return macros, consumed
 
@@ -307,11 +310,11 @@ def verify_arithmetic_circuit_dag(
   import time
   t0 = time.perf_counter()
 
-  # 1. Macro-compressed carry-save elimination
+  # 1. Macro-compressed carry-save elimination (O(N))
   macros, consumed = _detect_adder_macros(gates)
   if macros:
     macros.sort(key=lambda m: max(m[1], m[2]), reverse=True)
-    mod_2w = (1 << len(z_bits)) if (not exact_integer or len(z_bits) <= 128) else None
+    mod_2w = (1 << len(z_bits)) if (not exact_integer or len(z_bits) <= 256) else None
     weights: Dict[int, int] = {}
     for k, z in enumerate(z_bits):
       w = 1 << k
@@ -357,7 +360,9 @@ def verify_arithmetic_circuit_dag(
     rem_gates = [g for g in gates if g[1] not in consumed]
 
     # Fast path: remaining gates are partial-product gates (AND or NAND with inputs in a_bits, b_bits)
-    if all(len(g[2]) == 2 and g[2][0] in a_bits and g[2][1] in b_bits for g in rem_gates):
+    a_set = set(a_bits)
+    b_set = set(b_bits)
+    if all(len(g[2]) == 2 and g[2][0] in a_set and g[2][1] in b_set for g in rem_gates):
       pp_poly = {}
       const_w = 0
       for op, out_v, ins in rem_gates:
@@ -384,7 +389,8 @@ def verify_arithmetic_circuit_dag(
             w %= mod_2w
           target[(ai, bj)] = w
 
-      diff_pp = {k: v for k, v in pp_poly.items() if (target.get(k, 0) - v) % (mod_2w or (1 << 256)) != 0}
+      mod_chk = mod_2w or (1 << max(256, len(z_bits)))
+      diff_pp = {k: v for k, v in pp_poly.items() if (target.get(k, 0) - v) % mod_chk != 0}
       diff_target = {k: v for k, v in target.items() if k not in pp_poly}
       proven = (len(diff_pp) == 0 and len(diff_target) == 0 and len(unreduced) == 0 and const_w == 0)
       return {
