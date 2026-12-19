@@ -2440,6 +2440,47 @@ def test_audit_p1_fixes_regression():
   )
   assert dj_res["completeness"] == "combinatorial_circuit_submodule"
 
+  # P1-5: Class IV Tropical Sunset accuracy (y = u^2 stretching), Massless IR (on-shell box & kite), and E>=5 Sobol QMC
+  import math
+  from fold_mb.toric_tropical import tropical_lp_epsilon_eval
+  k1, k2, kp, kp1, kp2, kp3 = sp.symbols("k1 k2 kp kp1 kp2 kp3")
+  r_sun10 = tropical_lp_epsilon_eval(
+      [(k1, 1, 1), (k2, 2, 1), (k1 + k2 + kp, 3, 1)], (k1, k2), {kp**2: 1}, d0=4, order_eps=0, n_quad=10
+  )
+  assert abs(r_sun10["laurent"][0] - (-6.664934)) < 0.01  # <0.15% error at n_quad=10 (was 3.4% off)
+
+  subs_box = {kp1**2: 0, kp2**2: 0, kp3**2: 0, kp1 * kp2: sp.Rational(1, 2), kp2 * kp3: 1, kp1 * kp3: -sp.Rational(3, 2)}
+  r_mbox = tropical_lp_epsilon_eval(
+      [(k1, 0, 1), (k1 + kp1, 0, 1), (k1 + kp1 + kp2, 0, 1), (k1 + kp1 + kp2 + kp3, 0, 1)],
+      (k1,), subs_box, d0=4, order_eps=0, n_quad=16,
+  )
+  assert abs(r_mbox["laurent"][-2] - 2.0) < 1e-10
+  assert abs(r_mbox["laurent"][-1] - (-math.log(2.0) - 2.0 * float(sp.EulerGamma))) < 1e-10
+  assert abs(r_mbox["laurent"][0] - (-5.846463)) < 1e-3
+
+  r_kite = tropical_lp_epsilon_eval(
+      [(k1, 0, 1), (k1 + kp, 0, 1), (k2, 0, 1), (k2 + kp, 0, 1), (k1 - k2, 0, 1)],
+      (k1, k2), {kp**2: 1}, d0=4, order_eps=0, n_qmc=8192, n_qmc_shifts=8,
+  )
+  assert "sobol_qmc" in r_kite["integration_method"]
+  assert 0 in r_kite["laurent_err"] and r_kite["laurent_err"][0] < 0.01
+  assert abs(r_kite["laurent"][0] - 6.0 * 1.2020569031595942) < 0.01
+
+  # P1-6: Pass 2 FLINT & modp fused rational accumulation on multi-power + high-degree numerators
+  c2, c3, c4, c5 = sp.symbols("c2 c3 c4 c5")
+  d03 = [
+      ("D0", c2), ("D1", c3), ("D2", 1 + c2 - c4), ("D3", -1 + c3 + c4),
+      ("D4", -1 + c3 - c5), ("D5", c2 + c3 - c5), ("D6", c2 - c4 - c5),
+  ]
+  num_p6 = (c2 + 2 * c3 - c4 + 3 * c5 + 1) ** 4
+  nbc_p6_f, _, p2_f6, _ = fold_mb_nbc_reduce(num_p6, d03, (c2, c3, c4, c5), init_m=(2, 1, 2, 1, 1, 1, 1), backend="flint")
+  nbc_p6_m, _, p2_m6, _ = fold_mb_nbc_reduce(num_p6, d03, (c2, c3, c4, c5), init_m=(2, 1, 2, 1, 1, 1, 1), backend="modp")
+  assert set(nbc_p6_f.keys()) == set(nbc_p6_m.keys())
+  for kk in nbc_p6_f:
+    assert sp.expand(nbc_p6_f[kk] - nbc_p6_m[kk]) == 0
+  assert p2_f6 < 1.5 and p2_m6 < 2.5
+
+
 
 
 

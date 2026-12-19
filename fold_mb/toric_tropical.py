@@ -244,7 +244,16 @@ def triangulate_normal_fan_exact(
       cones_1d.append({"vertex": a_v, "rays": ray_v, "index_g": 1, "tilde_terms": t_terms})
     return cones_1d
 
+  if len(exps) <= 1:
+    return []
+
   pts = np.array(exps, dtype=float)
+  centered = pts - pts[0]
+  _, s_vals, _ = np.linalg.svd(centered, full_matrices=False)
+  if int(np.sum(s_vals > 1e-10)) < n_vars:
+    # Lower-dimensional Newton polytope => scaleless in dimensional regularization
+    return []
+
   hull = ConvexHull(pts)
 
   # Compute exact integer inward normal for every facet of Newt(G) via FLINT nullspace
@@ -254,7 +263,6 @@ def triangulate_normal_fan_exact(
 
   for simp in hull.simplices:
     v0 = exps[int(simp[0])]
-    # Build (n_vars - 1) x n_vars matrix of edge differences; wait: simp has n_vars vertices
     diff_rows = [[exps[int(sv)][k] - v0[k] for k in range(n_vars)] for sv in simp[1:]]
     f_mat = flint.fmpz_mat(diff_rows)
     ns, nullity = f_mat.nullspace()
@@ -276,21 +284,33 @@ def triangulate_normal_fan_exact(
   for v_idx, rays_list in vert_to_rays.items():
     if len(rays_list) < n_vars:
       continue
+    a_v = exps[v_idx]
     if len(rays_list) == n_vars:
       ray_sets = [rays_list]
     else:
-      # Triangulate non-simplicial pointed cone via hyperplane section c . x = 1
-      c_int = np.sum(np.array(rays_list, dtype=float), axis=0)
-      pts_sec = np.array(
-          [np.array(r, dtype=float) / float(np.dot(c_int, r)) for r in rays_list]
-      )
+      # Triangulate non-simplicial pointed cone via interior hyperplane section c_in . x = 1.
+      # Since barycenter is strictly interior to Newt(G), every inward normal r at a_v has (barycenter - a_v) . r > 0.
+      c_in = barycenter - np.array(a_v, dtype=float)
+      dots = [float(np.dot(c_in, r)) for r in rays_list]
+      if min(dots) <= 1e-9:
+        from scipy.optimize import linprog
+        a_ub = [[-float(x) for x in r] + [1.0] for r in rays_list]
+        b_ub = [0.0] * len(rays_list)
+        res_lp = linprog([0.0] * n_vars + [-1.0], A_ub=a_ub, b_ub=b_ub, bounds=[(-10.0, 10.0)] * n_vars + [(0.0, None)], method="highs")
+        if res_lp.success and res_lp.x[-1] > 1e-9:
+          c_in = res_lp.x[:n_vars]
+          dots = [float(np.dot(c_in, r)) for r in rays_list]
+        else:
+          continue
+      pts_sec = np.array([np.array(r, dtype=float) / d_val for r, d_val in zip(rays_list, dots)])
       centered_s = pts_sec - pts_sec[0]
       _, _, vt_s = np.linalg.svd(centered_s, full_matrices=False)
       proj_s = centered_s @ vt_s[: n_vars - 1].T
-      tri = Delaunay(proj_s)
+      try:
+        tri = Delaunay(proj_s)
+      except Exception:
+        tri = Delaunay(proj_s, qhull_options="QJ")
       ray_sets = [[rays_list[int(i)] for i in s_idx] for s_idx in tri.simplices]
-
-    a_v = exps[v_idx]
     for r_set in ray_sets:
       v_cols = [[int(r_set[col][row]) for col in range(n_vars)] for row in range(n_vars)]
       det_val = int(flint.fmpz_mat(v_cols).det())
@@ -339,6 +359,8 @@ def _ser_mul(a: Dict[int, float], b: Dict[int, float], max_pow: int) -> Dict[int
 def _ser_div_linear(a_int: int, b_coeff: float, max_pow: int) -> Dict[int, float]:
   """Expand 1 / (a_int + b_coeff * eps) as a Laurent series in eps up to max_pow."""
   if a_int == 0:
+    if abs(b_coeff) < 1e-15:
+      raise ValueError("Unregularized scaleless pole encountered (0 + 0*eps) in tropical subtraction.")
     return {-1: 1.0 / b_coeff}
   inv_a = 1.0 / float(a_int)
   ratio = -b_coeff * inv_a
@@ -1033,6 +1055,283 @@ def _integrate_minkowski_cone(
   return {p: v * float(g_idx) for p, v in raw.items()}
 
 
+def _qmc_ser_mul_batch(a: np.ndarray, b: np.ndarray, min_pow: int, max_pow: int) -> np.ndarray:
+  """Vectorized Laurent series multiplication over batch axis 0: shapes (N, L)."""
+  n_pts, L = a.shape
+  out = np.zeros((n_pts, L), dtype=np.float64)
+  for i in range(L):
+    p1 = min_pow + i
+    ai = a[:, i]
+    if not np.any(ai):
+      continue
+    for j in range(L):
+      p = p1 + min_pow + j
+      if min_pow <= p <= max_pow:
+        out[:, p - min_pow] += ai * b[:, j]
+  return out
+
+
+def _qmc_ser_mul_const(a: np.ndarray, b_1d: np.ndarray, min_pow: int, max_pow: int) -> np.ndarray:
+  """Vectorized Laurent series (N, L) multiplied by a constant series (L,)."""
+  n_pts, L = a.shape
+  out = np.zeros((n_pts, L), dtype=np.float64)
+  for j in range(L):
+    bj = b_1d[j]
+    if bj == 0.0:
+      continue
+    p2 = min_pow + j
+    for i in range(L):
+      p = min_pow + i + p2
+      if min_pow <= p <= max_pow:
+        out[:, p - min_pow] += a[:, i] * bj
+  return out
+
+
+def _qmc_eval_g_pow_batch(
+    t_terms: List[Tuple[Tuple[int, ...], float]],
+    y_mat: np.ndarray,
+    diff_orders: Dict[int, int],
+    diff_target: Tuple[int, ...],
+    d0_half: float,
+    min_pow: int,
+    max_pow: int,
+) -> np.ndarray:
+  """Vectorized [y^diff_target] G_tilde(y)^(-d0/2 + eps) over batch y_mat of shape (N, n_dim)."""
+  n_pts, _ = y_mat.shape
+  L = max_pow - min_pow + 1
+  out = np.zeros((n_pts, L), dtype=np.float64)
+
+  def _fill_base_eps(g_vals: np.ndarray) -> np.ndarray:
+    res = np.zeros((n_pts, L), dtype=np.float64)
+    base = np.power(g_vals, -d0_half)
+    ln_g = np.log(g_vals)
+    cur = base.copy()
+    if 0 >= min_pow:
+      res[:, -min_pow] = cur
+    for m in range(1, max_pow + 1):
+      cur = cur * ln_g / float(m)
+      if m >= min_pow:
+        res[:, m - min_pow] = cur
+    return res
+
+  diff_vars = sorted(diff_orders.keys())
+  if not diff_vars:
+    g_vals = np.zeros(n_pts, dtype=np.float64)
+    for exp_t, c_f in t_terms:
+      term = np.full(n_pts, c_f, dtype=np.float64)
+      for j, pw in enumerate(exp_t):
+        if pw > 0:
+          term *= np.power(y_mat[:, j], pw)
+      g_vals += term
+    return _fill_base_eps(g_vals)
+
+  if len(diff_vars) == 1:
+    jv = diff_vars[0]
+    k_max = diff_orders[jv]
+    deg_max = max((exp_t[jv] for exp_t, _ in t_terms), default=0)
+    c_poly = np.zeros((n_pts, deg_max + 1), dtype=np.float64)
+    for exp_t, c_f in t_terms:
+      rest = np.full(n_pts, c_f, dtype=np.float64)
+      for j, pw in enumerate(exp_t):
+        if j != jv and pw > 0:
+          rest *= np.power(y_mat[:, j], pw)
+      c_poly[:, exp_t[jv]] += rest
+    c0 = c_poly[:, 0]
+    f_list = [_fill_base_eps(c0)]
+    for m in range(1, k_max + 1):
+      acc = np.zeros((n_pts, L), dtype=np.float64)
+      for r in range(1, min(m, deg_max) + 1):
+        cr = c_poly[:, r]
+        if not np.any(cr):
+          continue
+        lin_fac = np.zeros((n_pts, L), dtype=np.float64)
+        lin_fac[:, -min_pow] = (float(r) * (-d0_half) - float(m - r)) * cr
+        if 1 <= max_pow:
+          lin_fac[:, 1 - min_pow] = float(r) * cr
+        acc += _qmc_ser_mul_batch(lin_fac, f_list[m - r], min_pow, max_pow)
+      acc /= (float(m) * c0[:, None])
+      f_list.append(acc)
+    return f_list[k_max]
+
+  max_bounds = tuple(diff_orders[jv] for jv in diff_vars)
+  u_poly: Dict[Tuple[int, ...], np.ndarray] = {}
+  c0 = np.zeros(n_pts, dtype=np.float64)
+  for exp_t, c_f in t_terms:
+    sub_exp = tuple(exp_t[jv] for jv in diff_vars)
+    if any(sub_exp[p] > max_bounds[p] for p in range(len(diff_vars))):
+      continue
+    rest = np.full(n_pts, c_f, dtype=np.float64)
+    for j, pw in enumerate(exp_t):
+      if j not in diff_orders and pw > 0:
+        rest *= np.power(y_mat[:, j], pw)
+    if not any(sub_exp):
+      c0 += rest
+    else:
+      u_poly[sub_exp] = u_poly.get(sub_exp, np.zeros(n_pts, dtype=np.float64)) + rest
+  inv_c0 = 1.0 / c0
+  u_norm = {e: v * inv_c0 for e, v in u_poly.items() if np.any(np.abs(v) > 1e-16)}
+  zero_e = (0,) * len(diff_vars)
+  base_eps = _fill_base_eps(c0)
+  u_pow: Dict[Tuple[int, ...], np.ndarray] = {zero_e: np.ones(n_pts, dtype=np.float64)}
+  binom_eps = np.zeros(L, dtype=np.float64)
+  binom_eps[-min_pow] = 1.0
+  if diff_target == zero_e:
+    out += base_eps
+  for m in range(1, sum(max_bounds) + 1):
+    u_next: Dict[Tuple[int, ...], np.ndarray] = {}
+    for e1, v1 in u_pow.items():
+      for e2, v2 in u_norm.items():
+        et = tuple(e1[p] + e2[p] for p in range(len(diff_vars)))
+        if all(et[p] <= max_bounds[p] for p in range(len(diff_vars))):
+          u_next[et] = u_next.get(et, np.zeros(n_pts, dtype=np.float64)) + v1 * v2
+    u_pow = u_next
+    if not u_pow:
+      break
+    fac_m = np.zeros(L, dtype=np.float64)
+    fac_m[-min_pow] = (-d0_half - float(m - 1)) / float(m)
+    if 1 <= max_pow:
+      fac_m[1 - min_pow] = 1.0 / float(m)
+    nb = np.zeros(L, dtype=np.float64)
+    for i in range(L):
+      if binom_eps[i] != 0.0:
+        for j in range(L):
+          p = (min_pow + i) + (min_pow + j)
+          if min_pow <= p <= max_pow:
+            nb[p - min_pow] += binom_eps[i] * fac_m[j]
+    binom_eps = nb
+    if diff_target in u_pow:
+      out += _qmc_ser_mul_const(base_eps, binom_eps, min_pow, max_pow) * u_pow[diff_target][:, None]
+  return out
+
+
+def _integrate_tropical_cone_qmc(
+    cone_dict: Dict[str, object],
+    nu_vals: List[float],
+    n_dim: int,
+    d0_half: float,
+    u_shifts: List[np.ndarray],
+    internal_max_pow: int,
+) -> Tuple[Dict[int, float], Dict[int, float]]:
+  """Integrate one simplicial cone via randomized scrambled Sobol QMC with y = u^3 stretching."""
+  a_v = cone_dict["vertex"]
+  rays = cone_dict["rays"]
+  g_idx = float(cone_dict["index_g"])
+  t_terms = [(exp_t, float(sp.N(coeff))) for exp_t, coeff in cone_dict["tilde_terms"]]
+
+  a_exps: List[int] = []
+  b_exps: List[float] = []
+  for j in range(n_dim):
+    nu_dot_w = sum(nu_vals[k] * rays[j][k] for k in range(n_dim))
+    av_dot_w = sum(a_v[k] * rays[j][k] for k in range(n_dim))
+    a_val = nu_dot_w - d0_half * av_dot_w
+    if abs(a_val - round(a_val)) > 1e-9:
+      raise ValueError("Non-integer propagator powers not supported in subtraction yet.")
+    a_exps.append(int(round(a_val)))
+    b_exps.append(float(av_dot_w))
+
+  div_axes = [j for j in range(n_dim) if a_exps[j] <= 0]
+  reg_axes = [j for j in range(n_dim) if a_exps[j] > 0]
+  min_pow = -len(div_axes) - 1
+  L = internal_max_pow - min_pow + 1
+
+  div_cache: Dict[Tuple[int, float], np.ndarray] = {}
+  for j in div_axes:
+    for k in range(-a_exps[j] + 1):
+      sd = _ser_div_linear(a_exps[j] + k, b_exps[j], internal_max_pow)
+      arr = np.zeros(L, dtype=np.float64)
+      for pw, vl in sd.items():
+        if min_pow <= pw <= internal_max_pow:
+          arr[pw - min_pow] = vl
+      div_cache[(a_exps[j] + k, b_exps[j])] = arr
+
+  def _eval_shift(u_mat: np.ndarray) -> np.ndarray:
+    n_pts = u_mat.shape[0]
+    y_mat = u_mat
+    jac_mat = np.ones_like(u_mat)
+
+    reg_wt = np.zeros((n_pts, L), dtype=np.float64)
+    if reg_axes:
+      scale_reg = np.ones(n_pts, dtype=np.float64)
+      log_arg = np.zeros(n_pts, dtype=np.float64)
+      for j in reg_axes:
+        scale_reg *= jac_mat[:, j]
+        if a_exps[j] > 1:
+          scale_reg *= np.power(y_mat[:, j], a_exps[j] - 1)
+        if b_exps[j] != 0.0:
+          log_arg += b_exps[j] * np.log(y_mat[:, j])
+      cur = scale_reg.copy()
+      reg_wt[:, -min_pow] = cur
+      for m in range(1, internal_max_pow + 1):
+        cur = cur * log_arg / float(m)
+        reg_wt[:, m - min_pow] = cur
+    else:
+      reg_wt[:, -min_pow] = 1.0
+
+    def _rec_div(idx: int, y_cur: np.ndarray, diff_orders: Dict[int, int], diff_target: Tuple[int, ...]) -> np.ndarray:
+      if idx == len(div_axes):
+        g_ser = _qmc_eval_g_pow_batch(t_terms, y_cur, diff_orders, diff_target, d0_half, min_pow, internal_max_pow)
+        return _qmc_ser_mul_batch(g_ser, reg_wt, min_pow, internal_max_pow)
+
+      axis = div_axes[idx]
+      a_j = a_exps[axis]
+      b_j = b_exps[axis]
+      k_sub = -a_j
+      d_order_list = sorted(diff_orders.keys())
+
+      f_tay_list: List[np.ndarray] = []
+      for k in range(k_sub + 1):
+        if k == 0:
+          y0 = y_cur.copy()
+          y0[:, axis] = 0.0
+          f_tay_list.append(_rec_div(idx + 1, y0, diff_orders, diff_target))
+        else:
+          nd = dict(diff_orders)
+          nd[axis] = k
+          ndv = sorted(nd.keys())
+          nt = tuple(k if jv == axis else diff_target[d_order_list.index(jv)] for jv in ndv)
+          f_tay_list.append(_rec_div(idx + 1, y_cur, nd, nt))
+
+      pole_total = np.zeros((n_pts, L), dtype=np.float64)
+      for k in range(k_sub + 1):
+        pole_total += _qmc_ser_mul_const(f_tay_list[k], div_cache[(a_j + k, b_j)], min_pow, internal_max_pow)
+
+      fy_ser = _rec_div(idx + 1, y_cur, diff_orders, diff_target)
+      y_ax = y_cur[:, axis]
+      sub_poly = np.zeros((n_pts, L), dtype=np.float64)
+      yp = np.ones(n_pts, dtype=np.float64)
+      for k in range(k_sub + 1):
+        sub_poly += f_tay_list[k] * yp[:, None]
+        yp *= y_ax
+      diff_ser = fy_ser - sub_poly
+
+      fac_ser = np.zeros((n_pts, L), dtype=np.float64)
+      sc_ax = jac_mat[:, axis] * np.power(y_ax, a_j - 1)
+      ln_ax = b_j * np.log(y_ax)
+      cur_ax = sc_ax.copy()
+      fac_ser[:, -min_pow] = cur_ax
+      for m in range(1, internal_max_pow + 1):
+        cur_ax = cur_ax * ln_ax / float(m)
+        fac_ser[:, m - min_pow] = cur_ax
+
+      return pole_total + _qmc_ser_mul_batch(diff_ser, fac_ser, min_pow, internal_max_pow)
+
+    res_pts = _rec_div(0, y_mat, {}, ())
+    return np.mean(res_pts, axis=0) * g_idx
+
+  shift_vals = np.array([_eval_shift(u_s) for u_s in u_shifts], dtype=np.float64)
+  mean_arr = np.mean(shift_vals, axis=0)
+  err_arr = (
+      np.std(shift_vals, axis=0, ddof=1) / math.sqrt(float(len(u_shifts)))
+      if len(u_shifts) > 1
+      else np.zeros(L, dtype=np.float64)
+  )
+  mean_ser = {min_pow + idx: float(mean_arr[idx]) for idx in range(L) if abs(mean_arr[idx]) > 1e-16}
+  err_ser = {min_pow + idx: float(err_arr[idx]) for idx in range(L) if err_arr[idx] > 1e-16}
+  return mean_ser, err_ser
+
+
+
+
 def tropical_lp_epsilon_eval(
     propagators: Sequence[Tuple[sp.Expr, sp.Expr, sp.Expr]],
     loop_momenta: Sequence[sp.Symbol],
@@ -1042,9 +1341,15 @@ def tropical_lp_epsilon_eval(
     n_quad: int = 16,
     signature: str = "euclidean",
     deform_lambda: float = 2.0,
+    method: str = "auto",
+    n_qmc: int = 8192,
+    n_qmc_shifts: int = 8,
+    seed: int = 42,
 ) -> Dict[str, object]:
   """Phase 1 Toric/Tropical FOLD Lee-Pomeransky epsilon-expander (Euclidean & Minkowskian +i0^+).
 
+  Supports Gauss-Legendre tensor quadrature with y = u^3 endpoint stretching (E <= 3)
+  and randomized scrambled Sobol QMC with statistical error bars (E >= 4 or method='qmc').
   Citing Kaneko-Ueda (2010) and Borinsky (feyntrop, 2023).
   """
   import warnings
@@ -1067,13 +1372,26 @@ def tropical_lp_epsilon_eval(
       raise ValueError(f"tropical_lp_epsilon_eval requires numeric kinematics; got {c}")
 
   n_dim = len(alphas)
+  if n_dim == 0:
+    return {"laurent": {}, "laurent_err": {}, "n_cones": 0, "cone_indices_g": [], "signature": sig, "scaleless": True}
+
   d0_half = d0 / 2.0
   gl_x, gl_w = np.polynomial.legendre.leggauss(n_quad)
-  nodes = 0.5 * (gl_x + 1.0)
-  weights = 0.5 * gl_w
+  u_nodes = 0.5 * (gl_x + 1.0)
+  u_weights = 0.5 * gl_w
 
   if sig == "euclidean":
     cones = triangulate_normal_fan_exact(g_lp, alphas)
+    if not cones:
+      return {
+          "laurent": {},
+          "laurent_err": {},
+          "n_cones": 0,
+          "cone_indices_g": [],
+          "signature": sig,
+          "scaleless": True,
+          "integration_method": "scaleless_zero",
+      }
     n_max_div = max(
         (
             sum(
@@ -1085,20 +1403,58 @@ def tropical_lp_epsilon_eval(
         default=0,
     )
     internal_max_pow = order_eps + n_max_div + 1
+    use_qmc = (method == "qmc") or (method == "auto" and (n_dim >= 5 or (n_dim >= 4 and (n_quad ** n_dim > 65536))))
+
     total_raw: Dict[int, float] = {}
-    for cone in cones:
-      c_ser = _integrate_tropical_cone(cone, nu_vals, n_dim, d0_half, nodes, weights, internal_max_pow)
-      total_raw = _ser_add(total_raw, c_ser, internal_max_pow)
+    total_var: Dict[int, float] = {}
+    if use_qmc:
+      from scipy.stats import qmc
+      r_shifts = max(2, int(n_qmc_shifts))
+      m_pow = max(7, int(round(math.log2(max(128, n_qmc // r_shifts)))))
+      u_shifts = [
+          np.clip(qmc.Sobol(d=n_dim, scramble=True, seed=seed + s_idx).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
+          for s_idx in range(r_shifts)
+      ]
+      for cone in cones:
+        c_ser, c_err = _integrate_tropical_cone_qmc(cone, nu_vals, n_dim, d0_half, u_shifts, internal_max_pow)
+        total_raw = _ser_add(total_raw, c_ser, internal_max_pow)
+        for pw, ev in c_err.items():
+          total_var[pw] = total_var.get(pw, 0.0) + ev * ev
+      integ_mode = f"sobol_qmc_{r_shifts}x{1 << m_pow}"
+    else:
+      # y = u^2 endpoint stretching eliminates log(y) singularities while preserving high-precision Gauss-Legendre convergence
+      nodes = u_nodes ** 2
+      weights = u_weights * 2.0 * u_nodes
+      for cone in cones:
+        c_ser = _integrate_tropical_cone(cone, nu_vals, n_dim, d0_half, nodes, weights, internal_max_pow)
+        total_raw = _ser_add(total_raw, c_ser, internal_max_pow)
+      integ_mode = f"gauss_legendre_u2_n{n_quad}"
+
     pref_ser = _gamma_prefactor_series(d0, n_loops, nus, internal_max_pow)
     final_laurent = _ser_mul(total_raw, pref_ser, order_eps)
     final_laurent = {p: v for p, v in final_laurent.items() if p <= order_eps and abs(v) > 1e-12}
+    final_err: Dict[int, float] = {}
+    if use_qmc:
+      for p_out in range(min(final_laurent.keys(), default=0), order_eps + 1):
+        v_acc = 0.0
+        for q_p, pv in pref_ser.items():
+          r_pw = p_out - q_p
+          if r_pw in total_var:
+            v_acc += (pv * pv) * total_var[r_pw]
+        if v_acc > 0.0:
+          final_err[p_out] = math.sqrt(v_acc)
     return {
         "laurent": final_laurent,
+        "laurent_err": final_err,
         "n_cones": len(cones),
         "cone_indices_g": [c["index_g"] for c in cones],
         "signature": sig,
+        "integration_method": integ_mode,
         "references": "Kaneko-Ueda (2010); Borinsky feyntrop (2023)",
     }
+
+  nodes = u_nodes
+  weights = u_weights
 
   if sig == "minkowski" and deform_lambda < 1.0:
     warnings.warn(

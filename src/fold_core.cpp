@@ -10,6 +10,7 @@
 #include <cstring>
 #include <numeric>
 #include <vector>
+#include <map>
 #include <queue>
 #include <cmath>
 #include <complex>
@@ -1441,6 +1442,533 @@ std::tuple<bool, int64_t, int64_t> verify_arithmetic_circuit_dag_cpp(
     }
     return {all_ok, max_rem, max_act};
 }
+struct Monom16 {
+    std::array<uint8_t, 16> e{};
+    bool operator==(const Monom16& o) const { return e == o.e; }
+    bool operator<(const Monom16& o) const { return e < o.e; }
+};
+
+using PolyModP = std::vector<std::pair<Monom16, uint64_t>>;
+
+static PolyModP poly_normalize_modp(PolyModP terms, uint64_t p) {
+    if (terms.empty()) return terms;
+    std::sort(terms.begin(), terms.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    PolyModP out;
+    out.reserve(terms.size());
+    for (size_t i = 0; i < terms.size(); ) {
+        uint64_t acc = terms[i].second % p;
+        size_t j = i + 1;
+        while (j < terms.size() && terms[j].first == terms[i].first) {
+            acc += terms[j].second % p;
+            if (acc >= p) acc -= p;
+            ++j;
+        }
+        if (acc != 0ULL) out.push_back({terms[i].first, acc});
+        i = j;
+    }
+    return out;
+}
+
+static PolyModP poly_add_modp(const PolyModP& a, const PolyModP& b, uint64_t p) {
+    PolyModP out;
+    out.reserve(a.size() + b.size());
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i].first < b[j].first) out.push_back(a[i++]);
+        else if (b[j].first < a[i].first) out.push_back(b[j++]);
+        else {
+            uint64_t s = a[i].second + b[j].second;
+            if (s >= p) s -= p;
+            if (s != 0ULL) out.push_back({a[i].first, s});
+            ++i; ++j;
+        }
+    }
+    while (i < a.size()) out.push_back(a[i++]);
+    while (j < b.size()) out.push_back(b[j++]);
+    return out;
+}
+
+static PolyModP poly_scale_modp(const PolyModP& a, uint64_t s, uint64_t p) {
+    s %= p;
+    if (s == 0ULL || a.empty()) return {};
+    if (s == 1ULL) return a;
+    PolyModP out;
+    out.reserve(a.size());
+    for (const auto& kv : a) {
+        uint64_t c = mulmod_61(kv.second, s, p);
+        if (c != 0ULL) out.push_back({kv.first, c});
+    }
+    return out;
+}
+
+static PolyModP poly_mul_modp(const PolyModP& a, const PolyModP& b, uint64_t p) {
+    if (a.empty() || b.empty()) return {};
+    PolyModP raw;
+    raw.reserve(a.size() * b.size());
+    for (const auto& ka : a) {
+        for (const auto& kb : b) {
+            Monom16 m{};
+            for (size_t d = 0; d < 16; ++d) m.e[d] = static_cast<uint8_t>(ka.first.e[d] + kb.first.e[d]);
+            raw.push_back({m, mulmod_61(ka.second, kb.second, p)});
+        }
+    }
+    return poly_normalize_modp(std::move(raw), p);
+}
+
+static PolyModP poly_compose_linear_modp(
+    const PolyModP& poly,
+    const std::vector<PolyModP>& z_charts,
+    int r,
+    uint64_t p
+) {
+    if (poly.empty()) return {};
+    std::vector<uint8_t> max_deg(static_cast<size_t>(r), 0);
+    for (const auto& kv : poly) {
+        for (int j = 0; j < r; ++j) {
+            if (kv.first.e[j] > max_deg[j]) max_deg[j] = kv.first.e[j];
+        }
+    }
+    std::vector<std::vector<PolyModP>> pow_tab(static_cast<size_t>(r));
+    Monom16 zero_m{};
+    PolyModP one_p = {{zero_m, 1ULL}};
+    for (int j = 0; j < r; ++j) {
+        pow_tab[j].resize(static_cast<size_t>(max_deg[j]) + 1);
+        pow_tab[j][0] = one_p;
+        if (max_deg[j] >= 1) pow_tab[j][1] = z_charts[j];
+        for (int d = 2; d <= max_deg[j]; ++d) {
+            pow_tab[j][d] = poly_mul_modp(pow_tab[j][d - 1], z_charts[j], p);
+        }
+    }
+    PolyModP acc;
+    for (const auto& kv : poly) {
+        PolyModP term = {{zero_m, kv.second}};
+        for (int j = 0; j < r; ++j) {
+            uint8_t pw = kv.first.e[j];
+            if (pw > 0) term = poly_mul_modp(term, pow_tab[j][pw], p);
+        }
+        acc = poly_add_modp(acc, term, p);
+    }
+    return acc;
+}
+
+struct Pass2ChartModP {
+    std::vector<int> comp_indices;
+    std::vector<uint8_t> is_comp;
+    std::vector<PolyModP> z_charts;
+};
+
+static bool build_chart_modp(
+    int r,
+    const std::vector<int>& supp,
+    const std::vector<int64_t>& normals_flat,
+    const std::vector<uint64_t>& consts_modp,
+    uint64_t p,
+    Pass2ChartModP& out_ch
+) {
+    int k = static_cast<int>(supp.size());
+    out_ch.is_comp.assign(static_cast<size_t>(r), 0);
+    out_ch.comp_indices.clear();
+    if (k < r) {
+        std::vector<std::vector<uint64_t>> mat(static_cast<size_t>(k), std::vector<uint64_t>(static_cast<size_t>(r), 0));
+        for (int row = 0; row < k; ++row) {
+            int si = supp[row];
+            for (int col = 0; col < r; ++col) {
+                int64_t v = normals_flat[static_cast<size_t>(si) * r + (r - 1 - col)] % static_cast<int64_t>(p);
+                if (v < 0) v += static_cast<int64_t>(p);
+                mat[row][col] = static_cast<uint64_t>(v);
+            }
+        }
+        std::vector<uint8_t> is_piv(static_cast<size_t>(r), 0);
+        int pr = 0;
+        for (int col = 0; col < r && pr < k; ++col) {
+            int piv = -1;
+            for (int r2 = pr; r2 < k; ++r2) {
+                if (mat[r2][col] != 0ULL) { piv = r2; break; }
+            }
+            if (piv < 0) continue;
+            if (piv != pr) std::swap(mat[pr], mat[piv]);
+            uint64_t inv_p = static_cast<uint64_t>(invmod_61(static_cast<int64_t>(mat[pr][col]), static_cast<int64_t>(p)));
+            for (int c = col; c < r; ++c) mat[pr][c] = mulmod_61(mat[pr][c], inv_p, p);
+            for (int r2 = 0; r2 < k; ++r2) {
+                if (r2 != pr && mat[r2][col] != 0ULL) {
+                    uint64_t fac = mat[r2][col];
+                    for (int c = col; c < r; ++c) {
+                        uint64_t sub = mulmod_61(fac, mat[pr][c], p);
+                        mat[r2][c] = (mat[r2][c] >= sub) ? (mat[r2][c] - sub) : (mat[r2][c] + p - sub);
+                    }
+                }
+            }
+            is_piv[r - 1 - col] = 1;
+            ++pr;
+        }
+        if (pr != k) return false;
+        for (int j = 0; j < r; ++j) {
+            if (!is_piv[j]) {
+                out_ch.comp_indices.push_back(j);
+                out_ch.is_comp[j] = 1;
+            }
+        }
+    }
+
+    std::vector<std::vector<uint64_t>> aug(static_cast<size_t>(r), std::vector<uint64_t>(static_cast<size_t>(2 * r), 0));
+    for (int row = 0; row < k; ++row) {
+        int si = supp[row];
+        for (int col = 0; col < r; ++col) {
+            int64_t v = normals_flat[static_cast<size_t>(si) * r + col] % static_cast<int64_t>(p);
+            if (v < 0) v += static_cast<int64_t>(p);
+            aug[row][col] = static_cast<uint64_t>(v);
+        }
+        aug[row][r + row] = 1ULL;
+    }
+    for (size_t b = 0; b < out_ch.comp_indices.size(); ++b) {
+        int row = k + static_cast<int>(b);
+        aug[row][out_ch.comp_indices[b]] = 1ULL;
+        aug[row][r + row] = 1ULL;
+    }
+    for (int col = 0; col < r; ++col) {
+        int piv = -1;
+        for (int r2 = col; r2 < r; ++r2) {
+            if (aug[r2][col] != 0ULL) { piv = r2; break; }
+        }
+        if (piv < 0) return false;
+        if (piv != col) std::swap(aug[col], aug[piv]);
+        uint64_t inv_p = static_cast<uint64_t>(invmod_61(static_cast<int64_t>(aug[col][col]), static_cast<int64_t>(p)));
+        for (int c = 0; c < 2 * r; ++c) aug[col][c] = mulmod_61(aug[col][c], inv_p, p);
+        for (int r2 = 0; r2 < r; ++r2) {
+            if (r2 != col && aug[r2][col] != 0ULL) {
+                uint64_t fac = aug[r2][col];
+                for (int c = 0; c < 2 * r; ++c) {
+                    uint64_t sub = mulmod_61(fac, aug[col][c], p);
+                    aug[r2][c] = (aug[r2][c] >= sub) ? (aug[r2][c] - sub) : (aug[r2][c] + p - sub);
+                }
+            }
+        }
+    }
+
+    std::vector<PolyModP> rhs(static_cast<size_t>(r));
+    Monom16 zero_m{};
+    for (int s = 0; s < k; ++s) {
+        PolyModP rp;
+        Monom16 um{}; um.e[s] = 1;
+        rp.push_back({um, 1ULL});
+        uint64_t cs = consts_modp[supp[s]];
+        if (cs != 0ULL) rp.push_back({zero_m, (p - cs) % p});
+        rhs[s] = poly_normalize_modp(std::move(rp), p);
+    }
+    for (size_t b = 0; b < out_ch.comp_indices.size(); ++b) {
+        Monom16 cm{}; cm.e[k + b] = 1;
+        rhs[k + b] = {{cm, 1ULL}};
+    }
+    out_ch.z_charts.resize(static_cast<size_t>(r));
+    for (int j = 0; j < r; ++j) {
+        PolyModP zj;
+        for (int col = 0; col < r; ++col) {
+            uint64_t cij = aug[j][r + col];
+            if (cij != 0ULL) zj = poly_add_modp(zj, poly_scale_modp(rhs[col], cij, p), p);
+        }
+        out_ch.z_charts[j] = std::move(zj);
+    }
+    return true;
+}
+
+using NBCKey = std::pair<std::vector<int>, std::vector<int>>;
+
+static bool pass2_canonicalize_one_prime(
+    int r,
+    int M,
+    const std::vector<int64_t>& normals_flat,
+    const std::vector<int64_t>& const_nums,
+    const std::vector<int64_t>& const_dens,
+    const std::vector<uint8_t>& num_exps_flat,
+    const std::vector<int64_t>& num_nums,
+    const std::vector<int64_t>& num_dens,
+    const std::vector<uint8_t>& nbc_exps_flat,
+    const std::vector<int64_t>& nbc_nums,
+    const std::vector<int64_t>& nbc_dens,
+    uint64_t p,
+    std::map<NBCKey, PolyModP>& out_map
+) {
+    auto rat_modp = [&](int64_t num, int64_t den, bool& ok) -> uint64_t {
+        int64_t d = den % static_cast<int64_t>(p);
+        if (d < 0) d += static_cast<int64_t>(p);
+        if (d == 0) { ok = false; return 0ULL; }
+        int64_t n = num % static_cast<int64_t>(p);
+        if (n < 0) n += static_cast<int64_t>(p);
+        return mulmod_61(static_cast<uint64_t>(n), static_cast<uint64_t>(invmod_61(d, static_cast<int64_t>(p))), p);
+    };
+
+    bool ok = true;
+    std::vector<uint64_t> consts_modp(static_cast<size_t>(M));
+    std::vector<PolyModP> exprs_mod(static_cast<size_t>(M));
+    Monom16 zero_m{};
+    for (int i = 0; i < M; ++i) {
+        consts_modp[i] = rat_modp(const_nums[i], const_dens[i], ok);
+        if (!ok) return false;
+        PolyModP ep;
+        if (consts_modp[i] != 0ULL) ep.push_back({zero_m, consts_modp[i]});
+        for (int j = 0; j < r; ++j) {
+            int64_t nv = normals_flat[static_cast<size_t>(i) * r + j] % static_cast<int64_t>(p);
+            if (nv < 0) nv += static_cast<int64_t>(p);
+            if (nv != 0) {
+                Monom16 zm{}; zm.e[j] = 1;
+                ep.push_back({zm, static_cast<uint64_t>(nv)});
+            }
+        }
+        exprs_mod[i] = poly_normalize_modp(std::move(ep), p);
+    }
+
+    PolyModP num_mod;
+    size_t n_num_terms = num_nums.size();
+    num_mod.reserve(n_num_terms);
+    for (size_t t = 0; t < n_num_terms; ++t) {
+        uint64_t cv = rat_modp(num_nums[t], num_dens[t], ok);
+        if (!ok) return false;
+        if (cv != 0ULL) {
+            Monom16 m{};
+            for (int j = 0; j < r; ++j) m.e[j] = num_exps_flat[t * r + j];
+            num_mod.push_back({m, cv});
+        }
+    }
+    num_mod = poly_normalize_modp(std::move(num_mod), p);
+
+    std::map<std::vector<int>, std::vector<std::pair<std::vector<int>, uint64_t>>> by_supp;
+    size_t n_nbc = nbc_nums.size();
+    for (size_t t = 0; t < n_nbc; ++t) {
+        uint64_t bc = rat_modp(nbc_nums[t], nbc_dens[t], ok);
+        if (!ok) return false;
+        if (bc == 0ULL) continue;
+        std::vector<int> supp, pows;
+        for (int i = 0; i < M; ++i) {
+            uint8_t pw = nbc_exps_flat[t * M + i];
+            if (pw > 0) { supp.push_back(i); pows.push_back(static_cast<int>(pw)); }
+        }
+        by_supp[supp].push_back({std::move(pows), bc});
+    }
+
+    std::map<std::vector<int>, Pass2ChartModP> chart_cache;
+    auto get_chart = [&](const std::vector<int>& s) -> const Pass2ChartModP* {
+        auto it = chart_cache.find(s);
+        if (it != chart_cache.end()) return &it->second;
+        Pass2ChartModP ch;
+        if (!build_chart_modp(r, s, normals_flat, consts_modp, p, ch)) return nullptr;
+        auto [ins_it, _] = chart_cache.emplace(s, std::move(ch));
+        return &ins_it->second;
+    };
+
+    std::map<std::vector<std::pair<int, int>>, PolyModP> leftover_cache;
+    auto get_leftover = [&](const std::vector<std::pair<int, int>>& lkey) -> const PolyModP& {
+        auto it = leftover_cache.find(lkey);
+        if (it != leftover_cache.end()) return it->second;
+        PolyModP lp = {{zero_m, 1ULL}};
+        for (const auto& [il, pw] : lkey) {
+            for (int q = 0; q < pw; ++q) lp = poly_mul_modp(lp, exprs_mod[il], p);
+        }
+        auto [ins_it, _] = leftover_cache.emplace(lkey, std::move(lp));
+        return ins_it->second;
+    };
+
+    out_map.clear();
+    auto accum_key = [&](const NBCKey& k, const PolyModP& poly) {
+        if (poly.empty()) return;
+        auto it = out_map.find(k);
+        if (it == out_map.end()) out_map.emplace(k, poly);
+        else {
+            it->second = poly_add_modp(it->second, poly, p);
+            if (it->second.empty()) out_map.erase(it);
+        }
+    };
+
+    for (const auto& [supp, states] : by_supp) {
+        if (supp.empty()) {
+            uint64_t tot_c = 0ULL;
+            for (const auto& [_, bc] : states) { tot_c += bc; if (tot_c >= p) tot_c -= p; }
+            accum_key({{}, {}}, poly_scale_modp(num_mod, tot_c, p));
+            continue;
+        }
+        const Pass2ChartModP* ch = get_chart(supp);
+        if (!ch) return false;
+        int k_len = static_cast<int>(supp.size());
+        PolyModP p_in_u = poly_compose_linear_modp(num_mod, ch->z_charts, r, p);
+        std::map<std::vector<uint8_t>, PolyModP> u_terms;
+        for (const auto& kv : p_in_u) {
+            std::vector<uint8_t> um(kv.first.e.begin(), kv.first.e.begin() + k_len);
+            Monom16 fm{};
+            for (size_t b = 0; b < ch->comp_indices.size(); ++b) {
+                fm.e[ch->comp_indices[b]] = kv.first.e[k_len + b];
+            }
+            u_terms[um].push_back({fm, kv.second});
+        }
+        for (auto& [_, fp] : u_terms) fp = poly_normalize_modp(std::move(fp), p);
+
+        std::map<std::pair<NBCKey, std::vector<std::pair<int, int>>>, PolyModP> grouped;
+        for (const auto& [pows, bc] : states) {
+            for (const auto& [um, qpoly] : u_terms) {
+                std::vector<int> ns, np;
+                std::vector<std::pair<int, int>> lkey;
+                for (int s = 0; s < k_len; ++s) {
+                    int net = pows[s] - static_cast<int>(um[s]);
+                    if (net > 0) { ns.push_back(supp[s]); np.push_back(net); }
+                    else if (net < 0) lkey.push_back({supp[s], -net});
+                }
+                auto& gp = grouped[{{std::move(ns), std::move(np)}, std::move(lkey)}];
+                gp = poly_add_modp(gp, poly_scale_modp(qpoly, bc, p), p);
+            }
+        }
+        for (const auto& [gk, gpoly] : grouped) {
+            if (!gpoly.empty()) accum_key(gk.first, poly_mul_modp(gpoly, get_leftover(gk.second), p));
+        }
+    }
+
+    for (int k_len = r - 1; k_len >= 1; --k_len) {
+        while (true) {
+            NBCKey best_k;
+            int best_sum = -1;
+            bool found = false;
+            for (const auto& [key, nf] : out_map) {
+                if (static_cast<int>(key.first.size()) != k_len) continue;
+                const Pass2ChartModP* ch = get_chart(key.first);
+                if (!ch) return false;
+                bool needs_canon = false;
+                for (const auto& kv : nf) {
+                    for (int j = 0; j < r; ++j) {
+                        if (!ch->is_comp[j] && kv.first.e[j] > 0) { needs_canon = true; break; }
+                    }
+                    if (needs_canon) break;
+                }
+                if (needs_canon) {
+                    int sm = 0;
+                    for (int pw : key.second) sm += pw;
+                    if (!found || sm > best_sum || (sm == best_sum && key > best_k)) {
+                        best_k = key; best_sum = sm; found = true;
+                    }
+                }
+            }
+            if (!found) break;
+            PolyModP nf = std::move(out_map[best_k]);
+            out_map.erase(best_k);
+            const Pass2ChartModP* ch = get_chart(best_k.first);
+            PolyModP nc = poly_compose_linear_modp(nf, ch->z_charts, r, p);
+            std::map<std::vector<uint8_t>, PolyModP> by_u;
+            for (const auto& kv : nc) {
+                std::vector<uint8_t> um(kv.first.e.begin(), kv.first.e.begin() + k_len);
+                Monom16 fm{};
+                for (size_t b = 0; b < ch->comp_indices.size(); ++b) {
+                    fm.e[ch->comp_indices[b]] = kv.first.e[k_len + b];
+                }
+                by_u[um].push_back({fm, kv.second});
+            }
+            for (auto& [um, fp] : by_u) {
+                fp = poly_normalize_modp(std::move(fp), p);
+                std::vector<int> ns, np;
+                std::vector<std::pair<int, int>> lkey;
+                for (int s = 0; s < k_len; ++s) {
+                    int net = best_k.second[s] - static_cast<int>(um[s]);
+                    if (net > 0) { ns.push_back(best_k.first[s]); np.push_back(net); }
+                    else if (net < 0) lkey.push_back({best_k.first[s], -net});
+                }
+                accum_key({std::move(ns), std::move(np)}, poly_mul_modp(fp, get_leftover(lkey), p));
+            }
+        }
+    }
+    return true;
+}
+
+std::tuple<
+    bool,
+    std::vector<std::vector<int>>,
+    std::vector<std::vector<int>>,
+    std::vector<uint8_t>,
+    std::vector<int64_t>,
+    std::vector<int64_t>,
+    std::vector<int64_t>
+>
+pass2_canonicalize_3prime_wang_cpp(
+    int r,
+    int M,
+    const std::vector<int64_t>& normals_flat,
+    const std::vector<int64_t>& const_nums,
+    const std::vector<int64_t>& const_dens,
+    const std::vector<uint8_t>& num_exps_flat,
+    const std::vector<int64_t>& num_nums,
+    const std::vector<int64_t>& num_dens,
+    const std::vector<uint8_t>& nbc_exps_flat,
+    const std::vector<int64_t>& nbc_nums,
+    const std::vector<int64_t>& nbc_dens,
+    uint64_t p0,
+    uint64_t p1,
+    uint64_t p_ver
+) {
+    if (r <= 0 || r > 16 || M <= 0 || M > 64) return {false, {}, {}, {}, {}, {}, {}};
+    std::array<uint64_t, 3> ps = {p0, p1, p_ver};
+    std::array<std::map<NBCKey, PolyModP>, 3> maps;
+    std::array<bool, 3> oks = {false, false, false};
+
+    #pragma omp parallel for schedule(static)
+    for (int64_t pi = 0; pi < 3; ++pi) {
+        oks[pi] = pass2_canonicalize_one_prime(
+            r, M, normals_flat, const_nums, const_dens,
+            num_exps_flat, num_nums, num_dens,
+            nbc_exps_flat, nbc_nums, nbc_dens,
+            ps[pi], maps[pi]
+        );
+    }
+    if (!oks[0] || !oks[1] || !oks[2]) return {false, {}, {}, {}, {}, {}, {}};
+
+    std::map<std::pair<NBCKey, Monom16>, std::array<uint64_t, 3>> merged;
+    for (int pi = 0; pi < 3; ++pi) {
+        for (const auto& [k, poly] : maps[pi]) {
+            for (const auto& [m, c] : poly) {
+                merged[{k, m}][pi] = c;
+            }
+        }
+    }
+
+    std::vector<NBCKey> out_keys;
+    std::map<NBCKey, int64_t> key_to_id;
+    std::vector<std::vector<int>> out_supps, out_pows;
+    std::vector<uint8_t> out_monoms;
+    std::vector<int64_t> out_key_ids, out_nums, out_dens;
+
+    for (const auto& [km, vs] : merged) {
+        int64_t num_v = 0, den_v = 1;
+        if (!wang_1prime_verify(static_cast<int64_t>(vs[0]), static_cast<int64_t>(p0),
+                                static_cast<int64_t>(vs[1]), static_cast<int64_t>(p1),
+                                num_v, den_v)) {
+            return {false, {}, {}, {}, {}, {}, {}};
+        }
+        int64_t dv_mod = den_v % static_cast<int64_t>(p_ver);
+        if (dv_mod == 0) return {false, {}, {}, {}, {}, {}, {}};
+        int64_t lhs = num_v % static_cast<int64_t>(p_ver);
+        if (lhs < 0) lhs += static_cast<int64_t>(p_ver);
+        int64_t rhs = static_cast<int64_t>(mulmod_61(vs[2], static_cast<uint64_t>(dv_mod), p_ver));
+        if (lhs != rhs) return {false, {}, {}, {}, {}, {}, {}};
+        if (num_v == 0) continue;
+
+        auto it = key_to_id.find(km.first);
+        int64_t kid;
+        if (it == key_to_id.end()) {
+            kid = static_cast<int64_t>(out_supps.size());
+            key_to_id[km.first] = kid;
+            out_supps.push_back(km.first.first);
+            out_pows.push_back(km.first.second);
+        } else {
+            kid = it->second;
+        }
+        out_key_ids.push_back(kid);
+        for (int j = 0; j < r; ++j) out_monoms.push_back(km.second.e[j]);
+        out_nums.push_back(num_v);
+        out_dens.push_back(den_v);
+    }
+
+    return {true, std::move(out_supps), std::move(out_pows), std::move(out_monoms),
+            std::move(out_key_ids), std::move(out_nums), std::move(out_dens)};
+}
+
+
+
+
+
+
 
 PYBIND11_MODULE(_core, m) {
     m.doc() = "FOLD C++20 Hardware-Native Core Acceleration Engine";
@@ -1460,5 +1988,6 @@ PYBIND11_MODULE(_core, m) {
     m.def("peel_1d_linear_modp", &peel_1d_linear_modp_cpp, "C++20 1D linear NBC peeling + synthetic division");
     m.def("f2_bitpacked_solve", &f2_bitpacked_solve_cpp, "C++20 64-bit word-packed F_2 Gaussian elimination");
     m.def("verify_arithmetic_circuit_dag", &verify_arithmetic_circuit_dag_cpp, "C++20 multi-prime DAG gate-cone multiplier verifier");
+    m.def("pass2_canonicalize_3prime_wang", &pass2_canonicalize_3prime_wang_cpp, "C++20 OpenMP 3-prime Pass 2 + canonicalization + Wang CRT");
 }
 

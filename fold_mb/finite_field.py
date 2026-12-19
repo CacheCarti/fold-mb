@@ -140,6 +140,16 @@ def _eval_pass2_single_prime(
       pow_cache[k] = res
     return res
 
+  leftover_cache = {}
+  def _leftover_poly(l_key):
+    lp = leftover_cache.get(l_key)
+    if lp is None:
+      lp = ctx_full.constant(1)
+      for il, pw in l_key:
+        lp *= _expr_pow(il, pw)
+      leftover_cache[l_key] = lp
+    return lp
+
   for supp_tuple, state_list in by_support.items():
     if not supp_tuple:
       continue
@@ -193,16 +203,33 @@ def _eval_pass2_single_prime(
       grouped = {}
       for m, base_coeff in state_list:
         b_num, b_den = sp.fraction(base_coeff)
-        if b_num.is_Rational:
-          bf = to_modp(int(b_num.p), int(b_num.q))
+        if b_den.is_Rational:
+          b_den_key = 1
+          if b_num.is_Rational:
+            bf = to_modp(int(b_num.p), int(b_num.q) * int(b_den.p) // 1 if b_den.q == 1 else int(b_num.q))
+            if b_den.q != 1 or b_den.p != 1:
+              bf = (int(b_num.p) * int(b_den.q) * pow((int(b_num.q) * int(b_den.p)) % p, -1, p)) % p
+          else:
+            bf = bn_params_cache.get(base_coeff)
+            if bf is None:
+              bnt = _poly_terms_dict(b_num, all_params)
+              inv_bd = to_modp(int(b_den.q), int(b_den.p))
+              bf = ctx_params.from_dict(
+                  {mp_: (to_modp(cp, cq) * inv_bd) % p for mp_, (cp, cq) in bnt.items()}
+              )
+              bn_params_cache[base_coeff] = bf
         else:
-          bf = bn_params_cache.get(b_num)
-          if bf is None:
-            bnt = _poly_terms_dict(b_num, all_params)
-            bf = ctx_params.from_dict(
-                {mp_: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
-            )
-            bn_params_cache[b_num] = bf
+          b_den_key = b_den
+          if b_num.is_Rational:
+            bf = to_modp(int(b_num.p), int(b_num.q))
+          else:
+            bf = bn_params_cache.get(b_num)
+            if bf is None:
+              bnt = _poly_terms_dict(b_num, all_params)
+              bf = ctx_params.from_dict(
+                  {mp_: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
+              )
+              bn_params_cache[b_num] = bf
         for monom, p_coeff in p_terms_local:
           rem_lbls, rem_pows, leftover_list = [], [], []
           for k, i in enumerate(supp_tuple):
@@ -213,7 +240,7 @@ def _eval_pass2_single_prime(
             elif net < 0:
               leftover_list.append((i, -net))
           key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
-          g_key = (key, b_den, tuple(leftover_list))
+          g_key = (key, b_den_key, tuple(leftover_list))
           tp_p = p_coeff * bf
           prev = grouped.get(g_key)
           grouped[g_key] = tp_p if prev is None else prev + tp_p
@@ -222,16 +249,12 @@ def _eval_pass2_single_prime(
         if sum_p.is_zero():
           continue
         tp = ctx_full.from_dict({mp_ + (0,) * r: c for mp_, c in sum_p.to_dict().items()})
-        for il, pw in l_key:
-          tp *= _expr_pow(il, pw)
+        if l_key:
+          tp *= _leftover_poly(l_key)
         if not tp.is_zero():
           d_map = out_mod.setdefault(key, {})
           prev = d_map.get(b_den)
-          cur_p = ctx_full.from_dict(prev) + tp if prev is not None else tp
-          if cur_p.is_zero():
-            d_map.pop(b_den, None)
-          else:
-            d_map[b_den] = {m: int(c) for m, c in cur_p.to_dict().items()}
+          d_map[b_den] = prev + tp if prev is not None else tp
     else:
       u_terms = {}
       for monom, c_val in p_in_u.to_dict().items():
@@ -247,16 +270,31 @@ def _eval_pass2_single_prime(
       grouped = {}
       for m, base_coeff in state_list:
         b_num, b_den = sp.fraction(base_coeff)
-        if b_num.is_Rational:
-          bf = to_modp(int(b_num.p), int(b_num.q))
+        if b_den.is_Rational:
+          b_den_key = 1
+          if b_num.is_Rational:
+            bf = (int(b_num.p) * int(b_den.q) * pow((int(b_num.q) * int(b_den.p)) % p, -1, p)) % p
+          else:
+            bf = bn_full_cache.get(base_coeff)
+            if bf is None:
+              bnt = _poly_terms_dict(b_num, all_params)
+              inv_bd = to_modp(int(b_den.q), int(b_den.p))
+              bf = ctx_full.from_dict(
+                  {mp_ + (0,) * r: (to_modp(cp, cq) * inv_bd) % p for mp_, (cp, cq) in bnt.items()}
+              )
+              bn_full_cache[base_coeff] = bf
         else:
-          bf = bn_full_cache.get(b_num)
-          if bf is None:
-            bnt = _poly_terms_dict(b_num, all_params)
-            bf = ctx_full.from_dict(
-                {mp_ + (0,) * r: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
-            )
-            bn_full_cache[b_num] = bf
+          b_den_key = b_den
+          if b_num.is_Rational:
+            bf = to_modp(int(b_num.p), int(b_num.q))
+          else:
+            bf = bn_full_cache.get(b_num)
+            if bf is None:
+              bnt = _poly_terms_dict(b_num, all_params)
+              bf = ctx_full.from_dict(
+                  {mp_ + (0,) * r: to_modp(cp, cq) for mp_, (cp, cq) in bnt.items()}
+              )
+              bn_full_cache[b_num] = bf
         for monom, p_coeff in p_terms_full:
           rem_lbls, rem_pows, leftover_list = [], [], []
           for k, i in enumerate(supp_tuple):
@@ -267,7 +305,7 @@ def _eval_pass2_single_prime(
             elif net < 0:
               leftover_list.append((i, -net))
           key = (tuple(rem_lbls), tuple(rem_pows)) if rem_lbls else ((), ())
-          g_key = (key, b_den, tuple(leftover_list))
+          g_key = (key, b_den_key, tuple(leftover_list))
           tp_p = p_coeff * bf
           prev = grouped.get(g_key)
           grouped[g_key] = tp_p if prev is None else prev + tp_p
@@ -275,19 +313,17 @@ def _eval_pass2_single_prime(
       for (key, b_den, l_key), sum_p in grouped.items():
         if sum_p.is_zero():
           continue
-        tp = sum_p
-        for il, pw in l_key:
-          tp *= _expr_pow(il, pw)
+        tp = sum_p * _leftover_poly(l_key) if l_key else sum_p
         if not tp.is_zero():
           d_map = out_mod.setdefault(key, {})
           prev = d_map.get(b_den)
-          cur_p = ctx_full.from_dict(prev) + tp if prev is not None else tp
-          if cur_p.is_zero():
-            d_map.pop(b_den, None)
-          else:
-            d_map[b_den] = {m: int(c) for m, c in cur_p.to_dict().items()}
+          d_map[b_den] = prev + tp if prev is not None else tp
 
-  return {k: v for k, v in out_mod.items() if v}
+  return {
+      k: {bd: {m: int(c) for m, c in poly.to_dict().items()} for bd, poly in d_map.items() if not poly.is_zero()}
+      for k, d_map in out_mod.items()
+      if any(not poly.is_zero() for poly in d_map.values())
+  }
 
 
 def pass2_modp(arr, nbc_m, num_poly, denom_forms, vars_z, return_flint=False):
