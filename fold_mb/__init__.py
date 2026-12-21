@@ -160,8 +160,20 @@ from .sparse_reconstruct import (
     reconstruct_rational_cuyt_lee,
     reduce_topology_end_to_end,
 )
+from .cy_epsform import (
+    block_siegel_eps_form_genus_g,
+    build_U_CY3,
+    build_U_K3,
+    classify_sector_geometry,
+    detect_hodge_pairing_flint,
+    integrate_exact_rational_1form_flint,
+    integrate_exact_sqrt_1form_flint,
+    lauricella_fc_gm_modp,
+    strip_coupled_multisector_eps_form,
+    wronskian_eps_form_cy,
+)
 
-__version__ = "1.6.2"
+__version__ = "2.0.0"
 
 __all__ = [
     "__version__",
@@ -290,6 +302,16 @@ __all__ = [
     "reconstruct_rational_cuyt_lee",
     "pfd_reconstruct_rational",
     "reduce_topology_end_to_end",
+    "detect_hodge_pairing_flint",
+    "classify_sector_geometry",
+    "wronskian_eps_form_cy",
+    "block_siegel_eps_form_genus_g",
+    "build_U_K3",
+    "build_U_CY3",
+    "lauricella_fc_gm_modp",
+    "integrate_exact_rational_1form_flint",
+    "integrate_exact_sqrt_1form_flint",
+    "strip_coupled_multisector_eps_form",
 ]
 
 

@@ -1,0 +1,228 @@
+{
+  "fold_mb_version": "2.0.0",
+  "track1_gkz": [
+    {
+      "L": 1,
+      "n_vars": 2,
+      "rank": 4,
+      "fold_mb_s": 0.0005,
+      "fold_zero_curv": true,
+      "singular_QQ": {
+        "status": "ok",
+        "rank": 4,
+        "gb_size": 5,
+        "cpu_s": 0.0,
+        "wall_s": 0.0519
+      },
+      "singular_Fp": {
+        "status": "ok",
+        "rank": 4,
+        "gb_size": 5,
+        "cpu_s": 0.0,
+        "wall_s": 0.0519
+      },
+      "macaulay2_QQ": {
+        "status": "ok",
+        "rank": 4,
+        "cpu_s": 0.005,
+        "wall_s": 0.3342
+      },
+      "macaulay2_Fp": {
+        "status": "ok",
+        "rank": 4,
+        "cpu_s": 0.0039,
+        "wall_s": 0.3311
+      }
+    },
+    {
+      "L": 2,
+      "n_vars": 3,
+      "rank": 8,
+      "fold_mb_s": 0.0036,
+      "fold_zero_curv": true,
+      "singular_QQ": {
+        "status": "ok",
+        "rank": 8,
+        "gb_size": 21,
+        "cpu_s": 0.002,
+        "wall_s": 2.197
+      },
+      "singular_Fp": {
+        "status": "ok",
+        "rank": 8,
+        "gb_size": 21,
+        "cpu_s": 0.002,
+        "wall_s": 1.7818
+      },
+      "macaulay2_QQ": {
+        "status": "ok",
+        "rank": 8,
+        "cpu_s": 0.1054,
+        "wall_s": 0.4346
+      },
+      "macaulay2_Fp": {
+        "status": "ok",
+        "rank": 8,
+        "cpu_s": 0.0314,
+        "wall_s": 0.3608
+      }
+    },
+    {
+      "L": 3,
+      "n_vars": 4,
+      "rank": 16,
+      "fold_mb_s": 0.0521,
+      "fold_zero_curv": true,
+      "singular_QQ": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "singular_Fp": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "macaulay2_QQ": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "macaulay2_Fp": {
+        "status": "ok",
+        "rank": 16,
+        "cpu_s": 42.2108,
+        "wall_s": 42.558
+      }
+    },
+    {
+      "L": 4,
+      "n_vars": 5,
+      "rank": 32,
+      "fold_mb_s": 1.2002,
+      "fold_zero_curv": true,
+      "singular_QQ": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "singular_Fp": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "macaulay2_QQ": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      },
+      "macaulay2_Fp": {
+        "status": "timeout_gt_60s",
+        "wall_s": 60
+      }
+    }
+  ],
+  "track2_coupled": [
+    {
+      "name": "4D 3-Mass Sunrise (4x4, 3 vars, sqrt(lam))",
+      "N": 4,
+      "fold_mb_v2_s": 0.0411,
+      "sympy_baseline_s": 0.9474,
+      "speedup": 23.1,
+      "strict": true,
+      "flat": true
+    },
+    {
+      "name": "Coupled 3-Sector N=6 (2 vars, eps^-2..0)",
+      "N": 6,
+      "fold_mb_v2_s": 0.0288,
+      "sympy_baseline_s": 1.6941,
+      "speedup": 58.9,
+      "strict": true,
+      "flat": true,
+      "blocks_stripped": 7,
+      "rat_integrals": 8
+    },
+    {
+      "name": "Coupled 3-Sector N=12 (2 vars, eps^-2..0)",
+      "N": 12,
+      "fold_mb_v2_s": 0.0472,
+      "sympy_baseline_s": 1.873,
+      "speedup": 39.7,
+      "strict": true,
+      "flat": true,
+      "blocks_stripped": 7,
+      "rat_integrals": 16
+    },
+    {
+      "name": "Coupled 3-Sector N=24 (2 vars, eps^-2..0)",
+      "N": 24,
+      "fold_mb_v2_s": 0.1002,
+      "sympy_baseline_s": "skipped_gt_60s",
+      "speedup": null,
+      "strict": true,
+      "flat": true,
+      "blocks_stripped": 7,
+      "rat_integrals": 32
+    }
+  ],
+  "track3_1var": [
+    {
+      "name": "L=2 Banana CY_1",
+      "rank": 2,
+      "fold_mb_v2_s": 0.0197,
+      "strict": true
+    },
+    {
+      "name": "L=3 Banana CY_2",
+      "rank": 3,
+      "fold_mb_v2_s": 0.0416,
+      "strict": true
+    },
+    {
+      "name": "L=4 Banana CY_3",
+      "rank": 4,
+      "fold_mb_v2_s": 0.1236,
+      "strict": true
+    },
+    {
+      "name": "L=5 Banana CY_4",
+      "rank": 5,
+      "fold_mb_v2_s": 0.3485,
+      "strict": true
+    },
+    {
+      "name": "Genus-2 Sp(4)",
+      "rank": 4,
+      "fold_mb_v2_s": 0.5598,
+      "strict": true
+    }
+  ],
+  "track4_numerics": {
+    "fold_4A": {
+      "digits": 20.034641921933773,
+      "time_s": 11.708
+    },
+    "fold_4B": [
+      {
+        "name": "4-Mass 3-Loop Banana K3 (SO(2,4))",
+        "val_gkz": "1.0881470846906910284",
+        "val_bessel": "1.0881470846906910285",
+        "err": 1.8918836170082801e-19,
+        "digits": 18.723105583603218,
+        "time_s": 3.255681368005753
+      },
+      {
+        "name": "5-Mass 4-Loop Banana CY_3 (Sp(12))",
+        "val_gkz": "1.0734736205803928889",
+        "val_bessel": "1.0734736205803928889",
+        "err": 2.2069738890363825e-20,
+        "digits": 19.65620280499625,
+        "time_s": 3.133934794997913
+      }
+    ],
+    "pysecdec": {
+      "gen_s": 0.84,
+      "cpp_build_s": 13.816,
+      "cold_total_s": 14.812,
+      "warm_qmc_s": 0.1552,
+      "status": "ok",
+      "stdout": "EVAL_S=0.15519361499900697\nOUT= + ((3.00000000000000000e+00,0.00000000000000000e+00) +/- (1.03534135044592025e-16,0.00000000000000000e+00))*eps^-2 + ((8.54574783466711896e-01,0.00000000000000000e+00) +/- (1.14890537141631533e-13,0.00000000000000000e+",
+      "stderr": ""
+    }
+  }
+}

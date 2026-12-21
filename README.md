@@ -85,7 +85,21 @@ All benchmarks measured on standard Google Cloud Platform hardware (**`c2-standa
 | **Toric Geometry (Barvinok)**<br>High-Index 3D Cone *(g = 1,009)* | **`Normaliz 3.8.9`** (compiled C++):<br>`0.0067 s` | **0.0207 s**<br>*(17 signed unimod. cones)* | Polynomial-time Barvinok decomposition<br>without coset blowup |
 | **Rectangular Minor Syzygies**<br>3 × 5 Polynomial Matrix (2-minors, 80 syzygies) | **`Singular 4.2.1`** (`syz(I)`):<br>`0.0010 s` | **0.0048 s**<br>*(4.8 ms, FLINT)* | Exact `flint.fmpq_mpoly` Laplace syzygies |
 
-### 4. Algorithmic Complexity Boundary & Crossover Regimes
+### 4. New in `v2.0.0`: Multi-Scale Calabi–Yau, Genus-2 & Coupled Multi-Sector Canonical ε-Forms (`results_sota_cy_v2_gcp.json`)
+
+Head-to-head on **GCP `c2-standard-8`** (Intel Xeon 3.10 GHz, Ubuntu 22.04, `Singular 4.2.1`, `Macaulay2 1.19.1`, `pySecDec 1.6.6`):
+
+| Benchmark / Track | SOTA Competitor (`Singular` / `M2` / `SymPy` / `pySecDec`) | `fold-mb v2.0.0` (`flint.fmpq_mpoly`) | Honest Takeaway |
+| :--- | :--- | :---: | :--- |
+| **Lauricella $F_C$ GKZ ($L=1, 2$)**<br>*(2–3 vars, ranks 4 & 8)* | `Singular` (`Weyl()`): `0.000 s`–`0.002 s` CPU (`0.05 s`–`2.20 s` wall)<br>`Macaulay2` ($\mathbb{F}_{32003}$): `0.004 s`–`0.031 s` | **0.0005 s** ($L=1$)<br>**0.0036 s** ($L=2$) | **Parity on tiny 2–3 var systems;** `fold-mb` also builds full $8\times 8$ GM matrices + certifies zero curvature. |
+| **Lauricella $F_C$ GKZ ($L=3$: 4-Mass $K3$)**<br>*(4 vars, rank 16)* | `Singular` ($\mathbb{Q}$ & $\mathbb{F}_p$): **`> 60 s` (Timeout)**<br>`Macaulay2` ($\mathbb{Q}$): **`> 60 s` (Timeout)**<br>`Macaulay2` ($\mathbb{F}_{32003}$): `42.21 s` (`42.56 s` wall) | **0.0521 s**<br>*(52 ms, 6/6 flat)* | **810× faster than `Macaulay2` ($\mathbb{F}_p$)**<br>**>1,150× faster than `Singular` & `M2` ($\mathbb{Q}$)** |
+| **Lauricella $F_C$ GKZ ($L=4$: 5-Mass $\mathrm{CY}_3$)**<br>*(5 vars, rank 32)* | `Singular` ($\mathbb{Q}/\mathbb{F}_p$) & `Macaulay2` ($\mathbb{Q}/\mathbb{F}_p$): **ALL 4 TIMEOUT (`> 60 s`)** | **1.2002 s**<br>*(10/10 pairs flat)* | **Completely bypasses Weyl-algebra Gröbner blowup** |
+| **4D 3-Mass Sunrise Stripping (`build_sunset_diff_eq`)**<br>*(4×4, 3 vars, 3 Källén $\sqrt{\lambda}$ shifts)* | `SymPy` baseline: `0.9474 s` | **0.0411 s**<br>*(41 ms)* | **23.1× speedup** via `flint.fmpq_mpoly` $\sqrt{\Delta}$ 1-form solver (`0` trans. primitives) |
+| **Coupled 3-Sector Ladder ($N = 6 / 12 / 24$)**<br>*(`Polylog → Elliptic → K3`, $\varepsilon^{-2}\dots\varepsilon^0$)* | `SymPy`: `1.694 s` ($N=6$), `1.873 s` ($N=12$), skipped ($N=24$) | **0.0288 s** / **0.0472 s** / **0.1002 s** | **58.9×** ($N=6$), **39.7×** ($N=12$); $N=24$ in `100 ms` with exact flatness |
+| **1-Var $\mathrm{CY}_{L-1}$ ($L=2..5$) & Genus-2 $\mathrm{Sp}(4)$** | Manual cyclic/Fuchsian reductions | **0.020 s–0.349 s** ($\mathrm{CY}_{1..4}$)<br>**0.560 s** (Genus-2) | Exact dynamic $(m,d)$-sweep (`11` steps at $L=5$ $\mathrm{CY}_4$) + Block-Siegel $\mathrm{Sp}(4)$ |
+| **4D Sunrise Numerical Eval $(1,2,3)$**<br>*(vs. 30-digit raw ODE / Bessel oracle)* | `pySecDec 1.6.6`: `14.66 s` cold (`0.84 s` gen + `13.82 s` `make`), **`0.1552 s` warm C++ QMC** | `0.041 s` DE + `11.68 s` `mpmath` Dyson (**`20.03` digits**) | **`pySecDec` wins warm Euclidean QMC speed;** `fold-mb` requires zero C++ compile and gives a **20-digit analytic DE** (`18.7–19.7` digits on 4/5-mass bananas) |
+
+### 5. Algorithmic Complexity Boundary & Crossover Regimes
 
 To delineate where `fold-mb` provides an asymptotic advantage versus where compiled C++ tools are optimal, we evaluate performance across two distinct, controlled scaling axes: (A) scaling propagator powers on a fixed topology, and (B) scaling linear dimension under generic unit powers.
 
@@ -132,7 +146,7 @@ When all propagator powers are strictly 1 and hyperplanes are generic, we scale 
 > *For an in-depth mathematical and historical exposition of these crossover regimes, see [WHY_FOLD.md](WHY_FOLD.md).*
 
 
-### 5. Specialized Physical & Topological Capabilities
+### 6. Specialized Physical & Topological Capabilities
 
 Beyond standard linear PFD, `fold-mb` addresses operations outside the scope of polynomial ideal solvers:
 - **Central Degenerate Compression (Δ_C = 0):** In 0.0993 s, reduces degenerate r = 4, M = 8 arrangements to 71 canonical terms with zero spurious factors.
